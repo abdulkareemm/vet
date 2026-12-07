@@ -1,4 +1,5 @@
-import 'dart:typed_data';
+
+  import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:pdf/pdf.dart';
@@ -31,7 +32,7 @@ class PdfService {
             color: head ? PdfColors.grey300 : null,
             border: const pw.Border(bottom: pw.BorderSide(width: .5, color: PdfColors.grey500))),
         padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 3),
-        child: pw.Row(textDirection: pw.TextDirection.rtl, children: [
+        child: pw.Row(children: [
           for (var i = 0; i < cells.length; i++)
             pw.Expanded(
                 flex: flex[i],
@@ -42,7 +43,7 @@ class PdfService {
 
   static pw.Widget _kv(String k, String v, {bool bold = false, double size = 11}) => pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 2),
-      child: pw.Row(textDirection: pw.TextDirection.rtl, mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+      child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
         _t(k, bold: bold, size: size),
         _t(v, bold: bold, size: size, align: pw.TextAlign.left),
       ]));
