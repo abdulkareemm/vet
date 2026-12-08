@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../db.dart';
 import '../main.dart';
+import '../rate_dialog.dart';
+import '../theme.dart';
 import '../util.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -17,9 +19,17 @@ class SettingsScreen extends StatefulWidget {
 class _SS extends State<SettingsScreen> {
   final name = TextEditingController(), phone = TextEditingController(), addr = TextEditingController(), footer = TextEditingController();
 
+  double rate = 1;
+
+  Future<void> loadRate() async {
+    final r = await DB.rate();
+    if (mounted) setState(() => rate = r);
+  }
+
   @override
   void initState() {
     super.initState();
+    loadRate();
     DB.settings().then((s) {
       name.text = s['shop_name'] ?? '';
       phone.text = s['shop_phone'] ?? '';
@@ -80,6 +90,41 @@ class _SS extends State<SettingsScreen> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('الإعدادات')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('المظهر والألوان', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<int>(
+            valueListenable: themeColor,
+            builder: (_, cur, __) => Wrap(spacing: 10, runSpacing: 10, children: [
+              for (final c in kPalette)
+                GestureDetector(
+                  onTap: () => setThemeColor(c),
+                  child: CircleAvatar(
+                    radius: 22,
+                    backgroundColor: Color(c),
+                    child: cur == c ? const Icon(Icons.check, color: Colors.white) : null,
+                  ),
+                ),
+            ]),
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: darkMode,
+            builder: (_, d, __) => SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('الوضع الداكن'), value: d, onChanged: setDark),
+          ),
+          const Divider(height: 32),
+          const Text('سعر الصرف', style: TextStyle(fontWeight: FontWeight.bold)),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.currency_exchange),
+              title: Text(rate <= 1 ? 'لم يتم تحديده بعد' : '1 دولار = ${money(rate)} ل.س'),
+              trailing: FilledButton.tonal(
+                onPressed: () async {
+                  if (await editRateDialog(context)) loadRate();
+                },
+                child: const Text('تعديل'),
+              ),
+            ),
+          ),
+          const Divider(height: 32),
           const Text('بيانات المحل (تظهر في ترويسة الفاتورة)', style: TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم المحل', border: OutlineInputBorder())),

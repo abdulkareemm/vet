@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
+import '../rate_dialog.dart';
 import '../util.dart';
 import 'invoices.dart';
 
@@ -10,7 +11,9 @@ class Dashboard extends StatefulWidget {
 }
 
 class _S extends State<Dashboard> {
-  double today = 0, debts = 0;
+  Map<String, double> st = {};
+  double rate = 1;
+  String rateDate = '';
   List<Row_> low = [];
 
   @override
@@ -22,12 +25,23 @@ class _S extends State<Dashboard> {
   Future<void> load() async {
     final s = await DB.stats();
     final l = await DB.lowStock();
+    final r = await DB.rate();
+    final set = await DB.settings();
     if (!mounted) return;
     setState(() {
-      today = s['today']!;
-      debts = s['debts']!;
+      st = s;
       low = l;
+      rate = r;
+      rateDate = set['rate_date'] ?? '';
     });
+  }
+
+  String lines(String prefix) {
+    final u = st['${prefix}_USD'] ?? 0, s = st['${prefix}_SYP'] ?? 0;
+    final out = <String>[];
+    if (u != 0 || s == 0) out.add(moneyC(u, 'USD'));
+    if (s != 0) out.add(moneyC(s, 'SYP'));
+    return out.join('\n');
   }
 
   Widget card(String t, String v, IconData ic, Color c) => Card(
@@ -37,7 +51,7 @@ class _S extends State<Dashboard> {
             Icon(ic, color: c),
             const SizedBox(height: 8),
             Text(t),
-            Text(v, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: c)),
+            Text(v, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: c)),
           ]),
         ),
       );
@@ -48,10 +62,23 @@ class _S extends State<Dashboard> {
         body: RefreshIndicator(
           onRefresh: load,
           child: ListView(padding: const EdgeInsets.all(16), children: [
-            Row(children: [
-              Expanded(child: card('مبيعات اليوم', money(today), Icons.point_of_sale, Colors.teal)),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.currency_exchange),
+                title: Text(rate <= 1 ? 'لم يتم تحديد سعر الصرف' : 'سعر الصرف: 1\$ = ${money(rate)} ل.س', style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: rateDate.isEmpty ? null : Text('آخر تحديث: ${fmtDate(rateDate)}'),
+                trailing: FilledButton.tonal(
+                  onPressed: () async {
+                    if (await editRateDialog(context)) load();
+                  },
+                  child: const Text('تحديث'),
+                ),
+              ),
+            ),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: card('مبيعات اليوم', lines('today'), Icons.point_of_sale, Theme.of(context).colorScheme.primary)),
               const SizedBox(width: 8),
-              Expanded(child: card('ديون الزبائن', money(debts), Icons.account_balance_wallet, Colors.red.shade700)),
+              Expanded(child: card('ديون الزبائن', lines('debt'), Icons.account_balance_wallet, Colors.red.shade700)),
             ]),
             const SizedBox(height: 12),
             FilledButton.icon(
@@ -71,8 +98,8 @@ class _S extends State<Dashboard> {
                 color: Colors.orange.shade50,
                 child: ListTile(
                   leading: const Icon(Icons.warning_amber, color: Colors.orange),
-                  title: Text(str(p['name'])),
-                  subtitle: Text('المتبقي: ${stockLabel(toI(p['stock_pieces']), toI(p['items_per_carton']))}'),
+                  title: Text(str(p['name']), style: const TextStyle(color: Colors.black87)),
+                  subtitle: Text('المتبقي: ${stockLabel(toI(p['stock_pieces']), toI(p['items_per_carton']))}', style: const TextStyle(color: Colors.black54)),
                 ),
               ),
           ]),

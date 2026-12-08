@@ -9,27 +9,44 @@ class DB {
   static Future<Database> get db async => _db ??= await _open();
 
   static Future<Database> _open() async {
-    return openDatabase(await path, version: 1, onCreate: (d, v) async {
-      await d.execute('''CREATE TABLE products(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT,
-        unit_price REAL NOT NULL DEFAULT 0, carton_price REAL NOT NULL DEFAULT 0,
-        items_per_carton INTEGER NOT NULL DEFAULT 1, stock_pieces INTEGER NOT NULL DEFAULT 0,
-        min_stock INTEGER NOT NULL DEFAULT 0)''');
-      await d.execute('''CREATE TABLE customers(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
-        opening_balance REAL NOT NULL DEFAULT 0)''');
-      await d.execute('''CREATE TABLE invoices(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, customer_id INTEGER NOT NULL,
-        date TEXT NOT NULL, total REAL NOT NULL, note TEXT)''');
-      await d.execute('''CREATE TABLE invoice_items(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER,
-        product_name TEXT, input_unit TEXT, qty INTEGER, items_per_carton INTEGER,
-        total_pieces INTEGER, unit_price REAL, line_total REAL)''');
-      await d.execute('''CREATE TABLE payments(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, date TEXT NOT NULL,
-        amount REAL NOT NULL, method TEXT, note TEXT)''');
-      await d.execute('CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)');
-    });
+    return openDatabase(
+      await path,
+      version: 2,
+      onCreate: (d, v) async {
+        await d.execute('''CREATE TABLE products(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT,
+          unit_price REAL NOT NULL DEFAULT 0, carton_price REAL NOT NULL DEFAULT 0,
+          items_per_carton INTEGER NOT NULL DEFAULT 1, stock_pieces INTEGER NOT NULL DEFAULT 0,
+          min_stock INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD')''');
+        await d.execute('''CREATE TABLE customers(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
+          opening_balance REAL NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD')''');
+        await d.execute('''CREATE TABLE invoices(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, customer_id INTEGER NOT NULL,
+          date TEXT NOT NULL, total REAL NOT NULL, note TEXT,
+          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1, edited_at TEXT)''');
+        await d.execute('''CREATE TABLE invoice_items(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER,
+          product_name TEXT, input_unit TEXT, qty INTEGER, items_per_carton INTEGER,
+          total_pieces INTEGER, unit_price REAL, line_total REAL)''');
+        await d.execute('''CREATE TABLE payments(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, date TEXT NOT NULL,
+          amount REAL NOT NULL, method TEXT, note TEXT,
+          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1)''');
+        await d.execute('CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)');
+      },
+      onUpgrade: (d, old, v) async {
+        if (old < 2) {
+          await d.execute("ALTER TABLE products ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'");
+          await d.execute("ALTER TABLE customers ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'");
+          await d.execute("ALTER TABLE invoices ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'");
+          await d.execute('ALTER TABLE invoices ADD COLUMN rate REAL NOT NULL DEFAULT 1');
+          await d.execute('ALTER TABLE invoices ADD COLUMN edited_at TEXT');
+          await d.execute("ALTER TABLE payments ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'");
+          await d.execute('ALTER TABLE payments ADD COLUMN rate REAL NOT NULL DEFAULT 1');
+        }
+      },
+    );
   }
 
   static Future<void> close() async {
@@ -45,6 +62,14 @@ class DB {
     if (id == null) return d.insert(table, data);
     await d.update(table, data, where: 'id=?', whereArgs: [id]);
     return id as int;
+  }
+
+  // ---------- سعر الصرف ----------
+  static Future<double> rate() async => double.tryParse((await settings())['rate'] ?? '') ?? 1;
+
+  static Future<void> setRate(double r) async {
+    await setSetting('rate', r.toString());
+    await setSetting('rate_date', DateTime.now().toIso8601String());
   }
 
   // ---------- المواد ----------
@@ -63,6 +88,11 @@ class DB {
     return d.query('products', where: w.isEmpty ? null : w.join(' AND '), whereArgs: a, orderBy: 'name');
   }
 
+  static Future<Row_?> product(int id) async {
+    final r = await (await db).query('products', where: 'id=?', whereArgs: [id]);
+    return r.isEmpty ? null : r.first;
+  }
+
   static Future<void> deleteProduct(int id) async =>
       (await db).delete('products', where: 'id=?', whereArgs: [id]);
 
@@ -70,18 +100,32 @@ class DB {
       where: 'min_stock > 0 AND stock_pieces <= min_stock', orderBy: 'stock_pieces');
 
   // ---------- الزبائن ----------
-  static const _balSql = '''c.opening_balance
-      + IFNULL((SELECT SUM(total) FROM invoices WHERE customer_id=c.id),0)
-      - IFNULL((SELECT SUM(amount) FROM payments WHERE customer_id=c.id),0)''';
+  /// الرصيد بعملة حساب الزبون: الافتتاحي + الفواتير - الدفعات (كل حركة محوّلة بسعر صرفها وقت إصدارها)
+  static Future<List<Row_>> customers({String q = ''}) async {
+    final d = await db;
+    final cs = await d.query('customers', where: 'name LIKE ? OR phone LIKE ?', whereArgs: ['%$q%', '%$q%'], orderBy: 'name');
+    final inv = await d.rawQuery('SELECT customer_id, total, currency, rate FROM invoices');
+    final pay = await d.rawQuery('SELECT customer_id, amount, currency, rate FROM payments');
+    final bal = {for (final c in cs) toI(c['id']): dbl(c['opening_balance'])};
+    final cur = {for (final c in cs) toI(c['id']): str(c['currency'])};
+    for (final i in inv) {
+      final id = toI(i['customer_id']);
+      if (!bal.containsKey(id)) continue;
+      bal[id] = bal[id]! + conv(dbl(i['total']), str(i['currency']), cur[id]!, dbl(i['rate']));
+    }
+    for (final x in pay) {
+      final id = toI(x['customer_id']);
+      if (!bal.containsKey(id)) continue;
+      bal[id] = bal[id]! - conv(dbl(x['amount']), str(x['currency']), cur[id]!, dbl(x['rate']));
+    }
+    return [for (final c in cs) {...c, 'balance': bal[toI(c['id'])]}];
+  }
 
-  static Future<List<Row_>> customers({String q = ''}) async => (await db).rawQuery(
-      'SELECT c.*, ($_balSql) AS balance FROM customers c WHERE c.name LIKE ? OR c.phone LIKE ? ORDER BY c.name',
-      ['%$q%', '%$q%']);
+  static Future<Row_> customer(int id) async {
+    final all = await customers();
+    return all.firstWhere((c) => toI(c['id']) == id);
+  }
 
-  static Future<Row_> customer(int id) async =>
-      ((await (await db).rawQuery('SELECT c.*, ($_balSql) AS balance FROM customers c WHERE c.id=?', [id])).first);
-
-  /// يرجع false إذا كان للزبون حركات
   static Future<bool> deleteCustomer(int id) async {
     final d = await db;
     final n = Sqflite.firstIntValue(await d.rawQuery(
@@ -93,11 +137,13 @@ class DB {
     return true;
   }
 
-  static Future<void> addPayment(int cid, double amount, String method, String note, DateTime date) async =>
+  static Future<void> addPayment(int cid, double amount, String currency, double rate, String method, String note, DateTime date) async =>
       (await db).insert('payments', {
         'customer_id': cid,
         'date': date.toIso8601String(),
         'amount': amount,
+        'currency': currency,
+        'rate': rate,
         'method': method,
         'note': note
       });
@@ -105,19 +151,43 @@ class DB {
   static Future<void> deletePayment(int id) async =>
       (await db).delete('payments', where: 'id=?', whereArgs: [id]);
 
-  /// كشف الحساب: أول سطر = الرصيد الافتتاحي ثم الحركات مع الرصيد بعد كل حركة
+  /// كشف الحساب بعملة حساب الزبون. أول سطر = الرصيد الافتتاحي
   static Future<List<Row_>> statement(int cid) async {
     final d = await db;
     final c = (await d.query('customers', where: 'id=?', whereArgs: [cid])).first;
+    final acct = str(c['currency']);
     final inv = await d.query('invoices', where: 'customer_id=?', whereArgs: [cid]);
     final pay = await d.query('payments', where: 'customer_id=?', whereArgs: [cid]);
+    String orig(Row_ r, double amt) {
+      final cu = str(r['currency']);
+      return cu == acct ? '' : '${moneyC(amt, cu)} (1\$ = ${money(r['rate'])} ل.س)';
+    }
+
     final rows = <Row_>[];
     for (final i in inv) {
-      rows.add({'date': i['date'], 'type': 'invoice', 'desc': 'فاتورة رقم ${i['number']}', 'debit': dbl(i['total']), 'credit': 0.0, 'ref': i['id']});
+      final t = dbl(i['total']);
+      rows.add({
+        'date': i['date'],
+        'type': 'invoice',
+        'desc': 'فاتورة رقم ${i['number']}${i['edited_at'] == null ? '' : ' (معدّلة)'}',
+        'debit': conv(t, str(i['currency']), acct, dbl(i['rate'])),
+        'credit': 0.0,
+        'orig': orig(i, t),
+        'ref': i['id']
+      });
     }
     for (final x in pay) {
       final note = str(x['note']).isEmpty ? '' : ' - ${x['note']}';
-      rows.add({'date': x['date'], 'type': 'payment', 'desc': 'دفعة (${x['method']})$note', 'debit': 0.0, 'credit': dbl(x['amount']), 'ref': x['id']});
+      final a = dbl(x['amount']);
+      rows.add({
+        'date': x['date'],
+        'type': 'payment',
+        'desc': 'دفعة (${x['method']})$note',
+        'debit': 0.0,
+        'credit': conv(a, str(x['currency']), acct, dbl(x['rate'])),
+        'orig': orig(x, a),
+        'ref': x['id']
+      });
     }
     rows.sort((a, b) {
       final c1 = str(a['date']).compareTo(str(b['date']));
@@ -125,7 +195,7 @@ class DB {
     });
     var run = dbl(c['opening_balance']);
     final out = <Row_>[
-      {'date': '', 'type': 'opening', 'desc': 'الرصيد الافتتاحي', 'debit': 0.0, 'credit': 0.0, 'balance': run, 'ref': 0}
+      {'date': '', 'type': 'opening', 'desc': 'الرصيد الافتتاحي', 'debit': 0.0, 'credit': 0.0, 'balance': run, 'orig': '', 'ref': 0}
     ];
     for (final r in rows) {
       run += dbl(r['debit']) - dbl(r['credit']);
@@ -156,35 +226,78 @@ class DB {
     return {'invoice': inv, 'customer': cust, 'items': items};
   }
 
-  static Future<int> saveInvoice(int cid, String note, List<Row_> items) async {
+  static Future<void> _writeItems(Transaction t, int id, List<Row_> items) async {
+    for (final it in items) {
+      await t.insert('invoice_items', {
+        'invoice_id': id,
+        'product_id': it['product_id'],
+        'product_name': it['product_name'],
+        'input_unit': it['input_unit'],
+        'qty': it['qty'],
+        'items_per_carton': it['items_per_carton'],
+        'total_pieces': it['total_pieces'],
+        'unit_price': it['unit_price'],
+        'line_total': it['line_total'],
+      });
+      await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces - ? WHERE id=?',
+          [toI(it['total_pieces']), it['product_id']]);
+    }
+  }
+
+  static Future<void> _restoreStock(Transaction t, int id) async {
+    final old = await t.query('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
+    for (final it in old) {
+      await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces + ? WHERE id=?',
+          [toI(it['total_pieces']), it['product_id']]);
+    }
+  }
+
+  static double _sum(List<Row_> items) => items.fold<double>(0, (s, e) => s + dbl(e['line_total']));
+
+  static Future<int> saveInvoice(int cid, String note, String currency, double rate, List<Row_> items) async {
     final d = await db;
     return d.transaction((t) async {
       final next = (Sqflite.firstIntValue(await t.rawQuery('SELECT MAX(number) FROM invoices')) ?? 0) + 1;
-      final total = items.fold<double>(0, (s, e) => s + dbl(e['line_total']));
       final id = await t.insert('invoices', {
         'number': next,
         'customer_id': cid,
         'date': DateTime.now().toIso8601String(),
-        'total': total,
-        'note': note
+        'total': _sum(items),
+        'note': note,
+        'currency': currency,
+        'rate': rate,
       });
-      for (final it in items) {
-        await t.insert('invoice_items', {...it, 'invoice_id': id});
-        await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces - ? WHERE id=?',
-            [toI(it['total_pieces']), it['product_id']]);
-      }
+      await _writeItems(t, id, items);
       return id;
+    });
+  }
+
+  /// تعديل فاتورة صادرة: يُرجع كميات البنود القديمة للمخزون ثم يطبّق الجديدة. الرقم والتاريخ يبقيان.
+  static Future<void> updateInvoice(int id, int cid, String note, String currency, double rate, List<Row_> items) async {
+    final d = await db;
+    await d.transaction((t) async {
+      await _restoreStock(t, id);
+      await t.delete('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
+      await t.update(
+          'invoices',
+          {
+            'customer_id': cid,
+            'total': _sum(items),
+            'note': note,
+            'currency': currency,
+            'rate': rate,
+            'edited_at': DateTime.now().toIso8601String(),
+          },
+          where: 'id=?',
+          whereArgs: [id]);
+      await _writeItems(t, id, items);
     });
   }
 
   static Future<void> deleteInvoice(int id) async {
     final d = await db;
     await d.transaction((t) async {
-      final items = await t.query('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
-      for (final it in items) {
-        await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces + ? WHERE id=?',
-            [toI(it['total_pieces']), it['product_id']]);
-      }
+      await _restoreStock(t, id);
       await t.delete('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
       await t.delete('invoices', where: 'id=?', whereArgs: [id]);
     });
@@ -194,10 +307,16 @@ class DB {
   static Future<Map<String, double>> stats() async {
     final d = await db;
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final r = await d.rawQuery('SELECT IFNULL(SUM(total),0) AS t FROM invoices WHERE date LIKE ?', ['$today%']);
-    final custs = await customers();
-    final debts = custs.fold<double>(0, (s, c) => dbl(c['balance']) > 0 ? s + dbl(c['balance']) : s);
-    return {'today': dbl(r.first['t']), 'debts': debts};
+    final r = await d.rawQuery('SELECT currency, SUM(total) AS t FROM invoices WHERE date LIKE ? GROUP BY currency', ['$today%']);
+    final out = <String, double>{'today_USD': 0, 'today_SYP': 0, 'debt_USD': 0, 'debt_SYP': 0};
+    for (final x in r) {
+      out['today_${x['currency']}'] = dbl(x['t']);
+    }
+    for (final c in await customers()) {
+      final b = dbl(c['balance']);
+      if (b > 0) out['debt_${c['currency']}'] = (out['debt_${c['currency']}'] ?? 0) + b;
+    }
+    return out;
   }
 
   static Future<Map<String, String>> settings() async {

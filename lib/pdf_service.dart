@@ -1,5 +1,4 @@
-
-  import 'dart:typed_data';
+import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:pdf/pdf.dart';
@@ -65,7 +64,9 @@ class PdfService {
     final st = await DB.statement(toI(cust['id']));
     final row = st.firstWhere((r) => r['type'] == 'invoice' && r['ref'] == inv['id']);
     final after = dbl(row['balance']);
-    final before = after - dbl(inv['total']);
+    final before = after - dbl(row['debit']);
+    final cur = str(inv['currency']);
+    final acct = str(cust['currency']);
     const flex = [1, 4, 5, 3, 3];
     var n = 0;
     return [
@@ -80,14 +81,16 @@ class PdfService {
           '${++n}',
           str(it['product_name']),
           lineLabel(it),
-          '${money(it['unit_price'])}${it['input_unit'] == 'carton' ? ' /كرتونة' : ' /قطعة'}',
-          money(it['line_total'])
+          '${moneyC(it['unit_price'], cur)}${it['input_unit'] == 'carton' ? ' /كرتونة' : ' /قطعة'}',
+          moneyC(it['line_total'], cur)
         ], flex),
       pw.SizedBox(height: 10),
-      _kv('إجمالي الفاتورة', money(inv['total']), bold: true, size: 13),
+      _kv('إجمالي الفاتورة', moneyC(inv['total'], cur), bold: true, size: 13),
+      if (cur != acct) _kv('سعر الصرف', '1\$ = ${money(inv['rate'])} ل.س'),
+      if (cur != acct) _kv('يُحسب على الزبون', moneyC(row['debit'], acct)),
       pw.Divider(),
-      _kv('الرصيد السابق', money(before)),
-      _kv('الرصيد بعد الفاتورة', money(after), bold: true),
+      _kv('الرصيد السابق', moneyC(before, acct)),
+      _kv('الرصيد بعد الفاتورة', moneyC(after, acct), bold: true),
       if (str(inv['note']).isNotEmpty) ...[pw.SizedBox(height: 6), _t('ملاحظات: ${inv['note']}')],
       if ((shop['footer'] ?? '').isNotEmpty) ...[pw.SizedBox(height: 14), pw.Center(child: _t(shop['footer']!, align: pw.TextAlign.center))],
     ];
@@ -100,22 +103,24 @@ class PdfService {
     final list = await DB.invoices(ids: ids);
     final sorted = list.map((e) => toI(e['id'])).toList();
     if (sorted.length > 1) {
-      var total = 0.0;
       var n = 0;
       doc.addPage(pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         textDirection: pw.TextDirection.rtl,
         margin: const pw.EdgeInsets.all(28),
         build: (_) {
-          total = list.fold(0.0, (s, e) => s + dbl(e['total']));
+          final totals = <String, double>{};
+          for (final e in list) {
+            totals[str(e['currency'])] = (totals[str(e['currency'])] ?? 0) + dbl(e['total']);
+          }
           return [
             ..._header(shop, 'ملخص الفواتير'),
             _row(['#', 'الزبون', 'رقم الفاتورة', 'التاريخ', 'المبلغ'], [1, 4, 3, 4, 3], head: true),
             for (final e in list)
-              _row(['${++n}', str(e['customer_name']), '${e['number']}', fmtDate(e['date']), money(e['total'])], [1, 4, 3, 4, 3]),
+              _row(['${++n}', str(e['customer_name']), '${e['number']}', fmtDate(e['date']), moneyC(e['total'], e['currency'])], [1, 4, 3, 4, 3]),
             pw.SizedBox(height: 10),
             _kv('عدد الفواتير', '${list.length}'),
-            _kv('المجموع الكلي', money(total), bold: true, size: 13),
+            for (final k in totals.keys) _kv('المجموع (${curName(k)})', moneyC(totals[k], k), bold: true, size: 13),
           ];
         },
       ));
@@ -145,16 +150,16 @@ class PdfService {
       build: (_) => [
         ..._header(shop, 'كشف حساب'),
         _kv('الزبون', str(c['name'])),
-        _kv('الرصيد الحالي', money(c['balance']), bold: true, size: 13),
+        _kv('الرصيد الحالي', moneyC(c['balance'], c['currency']), bold: true, size: 13),
         pw.SizedBox(height: 8),
         _row(['التاريخ', 'البيان', 'مدين', 'دائن', 'الرصيد'], flex, head: true),
         for (final r in st)
           _row([
             r['date'] == '' ? '' : fmtDate(r['date']),
-            str(r['desc']),
+            str(r['desc']) + (str(r['orig']).isEmpty ? '' : ' [${r['orig']}]'),
             dbl(r['debit']) == 0 ? '' : money(r['debit']),
             dbl(r['credit']) == 0 ? '' : money(r['credit']),
-            money(r['balance'])
+            moneyC(r['balance'], c['currency'])
           ], flex, nameCol: 1),
       ],
     ));

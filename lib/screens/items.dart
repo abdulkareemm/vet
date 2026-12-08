@@ -77,7 +77,7 @@ class _S extends State<ItemsScreen> {
                         child: ListTile(
                           onTap: () => edit(p),
                           title: Text(str(p['name']), style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('${str(p['category'])}\nقطعة: ${money(p['unit_price'])}  |  كرتونة (${ipc}): ${money(p['carton_price'])}'),
+                          subtitle: Text('${str(p['category'])}\nقطعة: ${moneyC(p['unit_price'], p['currency'])}  |  كرتونة ($ipc): ${moneyC(p['carton_price'], p['currency'])}'),
                           isThreeLine: true,
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
                             Text(stockLabel(stock, ipc), style: TextStyle(color: low ? Colors.red : null, fontWeight: FontWeight.bold)),
@@ -110,6 +110,7 @@ class _PF extends State<ProductForm> {
   late String cat = widget.product == null ? kCats.first : (kCats.contains(str(widget.product!['category'])) ? str(widget.product!['category']) : 'أخرى');
   bool auto = true;
   bool stockByCarton = false;
+  late String cur = (widget.product == null || str(widget.product!['currency']).isEmpty) ? 'USD' : str(widget.product!['currency']);
 
   @override
   void initState() {
@@ -135,6 +136,7 @@ class _PF extends State<ProductForm> {
       'id': widget.product?['id'],
       'name': name.text.trim(),
       'category': cat,
+      'currency': cur,
       'unit_price': pnum(unit.text) ?? 0,
       'carton_price': pnum(carton.text) ?? 0,
       'items_per_carton': n,
@@ -172,6 +174,13 @@ class _PF extends State<ProductForm> {
             decoration: const InputDecoration(labelText: 'التصنيف', border: OutlineInputBorder()),
             items: [for (final c in kCats) DropdownMenuItem(value: c, child: Text(c))],
             onChanged: (v) => setState(() => cat = v!),
+          ),
+          const SizedBox(height: 12),
+          const Text('عملة تسعير المادة'),
+          SegmentedButton<String>(
+            segments: [for (final k in kCurs) ButtonSegment(value: k, label: Text(curName(k)))],
+            selected: {cur},
+            onSelectionChanged: (v) => setState(() => cur = v.first),
           ),
           const SizedBox(height: 12),
           TextFormField(

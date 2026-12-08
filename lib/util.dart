@@ -67,3 +67,17 @@ Future<bool> confirm(BuildContext c, String msg) async {
 }
 
 Color balColor(double b) => b > 0 ? Colors.red.shade700 : Colors.green.shade700;
+
+// ---------------- العملات ----------------
+// سعر الصرف دائماً = كم ليرة سورية مقابل 1 دولار
+const kCurs = ['USD', 'SYP'];
+String curSym(Object? c) => c == 'SYP' ? 'ل.س' : r'$';
+String curName(String c) => c == 'SYP' ? 'ليرة سورية' : 'دولار';
+String moneyC(Object? v, Object? cur) => '${money(v)} ${curSym(cur)}';
+
+double conv(double a, String from, String to, double rate) {
+  if (from == to || rate <= 0) return a;
+  return from == 'USD' ? a * rate : a / rate;
+}
+
+double rnd(double v, String cur) => cur == 'SYP' ? v.roundToDouble() : (v * 100).roundToDouble() / 100;

@@ -62,7 +62,7 @@ class _S extends State<CustomersScreen> {
                           title: Text(str(c['name']), style: const TextStyle(fontWeight: FontWeight.bold)),
                           subtitle: Text(str(c['phone'])),
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                            Text(money(b), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: balColor(b))),
+                            Text(moneyC(b, c['currency']), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: balColor(b))),
                             Text(b > 0 ? 'عليه' : (b < 0 ? 'له' : ''), style: const TextStyle(fontSize: 11)),
                           ]),
                           onTap: () async {
@@ -91,6 +91,7 @@ class _CF extends State<CustomerForm> {
   late final phone = TextEditingController(text: str(widget.customer?['phone']));
   late final addr = TextEditingController(text: str(widget.customer?['address']));
   late final open = TextEditingController(text: widget.customer == null ? '0' : numStr(dbl(widget.customer!['opening_balance'])));
+  late String cur = (widget.customer == null || str(widget.customer!['currency']).isEmpty) ? 'USD' : str(widget.customer!['currency']);
 
   @override
   Widget build(BuildContext context) {
@@ -120,6 +121,14 @@ class _CF extends State<CustomerForm> {
           const SizedBox(height: 12),
           TextFormField(controller: addr, decoration: const InputDecoration(labelText: 'العنوان', border: OutlineInputBorder())),
           const SizedBox(height: 12),
+          const Text('عملة حساب الزبون'),
+          SegmentedButton<String>(
+            segments: [for (final k in kCurs) ButtonSegment(value: k, label: Text(curName(k)))],
+            selected: {cur},
+            onSelectionChanged: c == null ? (v) => setState(() => cur = v.first) : null,
+          ),
+          if (c != null) const Text('لا يمكن تغيير عملة الحساب بعد إنشائه.', style: TextStyle(fontSize: 12)),
+          const SizedBox(height: 12),
           TextFormField(
             controller: open,
             keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
@@ -137,6 +146,7 @@ class _CF extends State<CustomerForm> {
                 'phone': phone.text.trim(),
                 'address': addr.text.trim(),
                 'opening_balance': pnum(open.text) ?? 0,
+                'currency': cur,
               });
               if (context.mounted) Navigator.pop(context);
             },
@@ -177,48 +187,72 @@ class _CD extends State<CustomerDetail> {
   Future<void> addPayment() async {
     final amount = TextEditingController();
     final note = TextEditingController();
+    final acct = str(c!['currency']);
     var method = kMethods.first;
+    var pcur = acct;
     var date = DateTime.now();
+    final rateCtl = TextEditingController(text: numStr(await DB.rate()));
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
-          title: const Text('تسجيل دفعة'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: amount, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'المبلغ')),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                value: method,
-                decoration: const InputDecoration(labelText: 'طريقة الدفع'),
-                items: [for (final m in kMethods) DropdownMenuItem(value: m, child: Text(m))],
-                onChanged: (v) => set(() => method = v!),
-              ),
-              TextField(controller: note, decoration: const InputDecoration(labelText: 'ملاحظات')),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.calendar_today),
-                label: Text('${date.year}/${date.month}/${date.day}'),
-                onPressed: () async {
-                  final d = await showDatePicker(context: ctx, initialDate: date, firstDate: DateTime(2020), lastDate: DateTime(2100));
-                  if (d != null) {
-                    final n = DateTime.now();
-                    set(() => date = DateTime(d.year, d.month, d.day, n.hour, n.minute));
-                  }
-                },
-              ),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
-          ],
-        ),
+        builder: (ctx, set) {
+          final a = pnum(amount.text) ?? 0;
+          final r = pnum(rateCtl.text) ?? 1;
+          return AlertDialog(
+            title: const Text('تسجيل دفعة'),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                SegmentedButton<String>(
+                  segments: [for (final k in kCurs) ButtonSegment(value: k, label: Text('دفع بال${curName(k)}'))],
+                  selected: {pcur},
+                  onSelectionChanged: (v) => set(() => pcur = v.first),
+                ),
+                TextField(controller: amount, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: 'المبلغ (${curSym(pcur)})'), onChanged: (_) => set(() {})),
+                if (pcur != acct) ...[
+                  TextField(controller: rateCtl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'سعر الصرف: 1 دولار = ؟ ليرة'), onChanged: (_) => set(() {})),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('يُحسب على الزبون: ${moneyC(rnd(conv(a, pcur, acct, r), acct), acct)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ],
+                DropdownButtonFormField<String>(
+                  value: method,
+                  decoration: const InputDecoration(labelText: 'طريقة الدفع'),
+                  items: [for (final m in kMethods) DropdownMenuItem(value: m, child: Text(m))],
+                  onChanged: (v) => set(() => method = v!),
+                ),
+                TextField(controller: note, decoration: const InputDecoration(labelText: 'ملاحظات')),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.calendar_today),
+                  label: Text('${date.year}/${date.month}/${date.day}'),
+                  onPressed: () async {
+                    final d = await showDatePicker(context: ctx, initialDate: date, firstDate: DateTime(2020), lastDate: DateTime(2100));
+                    if (d != null) {
+                      final n = DateTime.now();
+                      set(() => date = DateTime(d.year, d.month, d.day, n.hour, n.minute));
+                    }
+                  },
+                ),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
+            ],
+          );
+        },
       ),
     );
     final a = pnum(amount.text);
+    final r = pnum(rateCtl.text) ?? 1;
     if (ok == true && a != null && a > 0) {
-      await DB.addPayment(widget.id, a, method, note.text.trim(), date);
+      if (pcur != acct && r <= 1) {
+        if (mounted) toast(context, 'حدّد سعر الصرف أولاً');
+        return;
+      }
+      await DB.addPayment(widget.id, a, pcur, r, method, note.text.trim(), date);
       load();
     }
   }
@@ -249,7 +283,7 @@ class _CD extends State<CustomerDetail> {
             padding: const EdgeInsets.all(16),
             child: Column(children: [
               const Text('الرصيد الحالي'),
-              Text(money(b), style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: balColor(b))),
+              Text(moneyC(b, c!['currency']), style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: balColor(b))),
               Text(b > 0 ? 'مطلوب من الزبون' : (b < 0 ? 'رصيد للزبون' : 'لا يوجد رصيد')),
               if (str(c!['phone']).isNotEmpty) Text('📞 ${c!['phone']}'),
               if (str(c!['address']).isNotEmpty) Text(str(c!['address'])),
@@ -281,11 +315,11 @@ class _CD extends State<CustomerDetail> {
               return ListTile(
                 dense: true,
                 title: Text(str(r['desc'])),
-                subtitle: Text(r['date'] == '' ? '' : fmtDate(r['date'])),
+                subtitle: Text([if (r['date'] != '') fmtDate(r['date']), if (str(r['orig']).isNotEmpty) str(r['orig'])].join('\n')),
                 trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  if (debit > 0) Text('+${money(debit)}', style: TextStyle(color: Colors.red.shade700)),
-                  if (credit > 0) Text('-${money(credit)}', style: TextStyle(color: Colors.green.shade700)),
-                  Text('الرصيد: ${money(r['balance'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  if (debit > 0) Text('+${moneyC(debit, c!['currency'])}', style: TextStyle(color: Colors.red.shade700)),
+                  if (credit > 0) Text('-${moneyC(credit, c!['currency'])}', style: TextStyle(color: Colors.green.shade700)),
+                  Text('الرصيد: ${moneyC(r['balance'], c!['currency'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ]),
                 onTap: r['type'] == 'invoice'
                     ? () async {

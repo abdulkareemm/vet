@@ -1,31 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'theme.dart';
 import 'screens/dashboard.dart';
 import 'screens/items.dart';
 import 'screens/customers.dart';
 import 'screens/invoices.dart';
 import 'screens/settings.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await loadTheme();
   runApp(const App());
 }
 
 class App extends StatelessWidget {
   const App({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'مستودع البيطرية',
-        debugShowCheckedModeBanner: false,
-        locale: const Locale('ar'),
-        supportedLocales: const [Locale('ar')],
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
-        home: const Home(),
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: themeColor,
+        builder: (_, c, __) => ValueListenableBuilder<bool>(
+          valueListenable: darkMode,
+          builder: (_, d, __) => MaterialApp(
+            title: 'مستودع البيطرية',
+            debugShowCheckedModeBanner: false,
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            theme: buildTheme(c, d),
+            home: const Home(),
+          ),
+        ),
       );
 }
 
