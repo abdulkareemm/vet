@@ -62,8 +62,8 @@ class _S extends State<CustomersScreen> {
                           title: Text(str(c['name']), style: const TextStyle(fontWeight: FontWeight.bold)),
                           subtitle: Text(str(c['phone'])),
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                            Text(moneyC(b, c['currency']), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: balColor(b))),
-                            Text(b > 0 ? 'عليه' : (b < 0 ? 'له' : ''), style: const TextStyle(fontSize: 11)),
+                            Text(moneyS(b, c['currency']), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: balColor(b))),
+                            Text(b < 0 ? 'عليه' : (b > 0 ? 'له' : ''), style: const TextStyle(fontSize: 11)),
                           ]),
                           onTap: () async {
                             await Navigator.push(context, MaterialPageRoute(builder: (_) => CustomerDetail(id: toI(c['id']))));
@@ -132,7 +132,7 @@ class _CF extends State<CustomerForm> {
           TextFormField(
             controller: open,
             keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-            decoration: const InputDecoration(labelText: 'الرصيد الافتتاحي (موجب = عليه دين)', border: OutlineInputBorder()),
+            decoration: const InputDecoration(labelText: 'الرصيد الافتتاحي (مثال: -3000 = عليه دين، 3000 = له)', border: OutlineInputBorder()),
             validator: (v) => pnum(v ?? '') == null ? 'أدخل رقماً' : null,
           ),
           const SizedBox(height: 20),
@@ -213,7 +213,7 @@ class _CD extends State<CustomerDetail> {
                   TextField(controller: rateCtl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'سعر الصرف: 1 دولار = ؟ ليرة'), onChanged: (_) => set(() {})),
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Text('يُحسب على الزبون: ${moneyC(rnd(conv(a, pcur, acct, r), acct), acct)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text('يُضاف لحساب الزبون: ${moneyC(rnd(conv(a, pcur, acct, r), acct), acct)}', style: const TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ],
                 DropdownButtonFormField<String>(
@@ -283,8 +283,8 @@ class _CD extends State<CustomerDetail> {
             padding: const EdgeInsets.all(16),
             child: Column(children: [
               const Text('الرصيد الحالي'),
-              Text(moneyC(b, c!['currency']), style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: balColor(b))),
-              Text(b > 0 ? 'مطلوب من الزبون' : (b < 0 ? 'رصيد للزبون' : 'لا يوجد رصيد')),
+              Text(moneyS(b, c!['currency']), style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: balColor(b))),
+              Text(b < 0 ? 'عليه دين (مطلوب منه)' : (b > 0 ? 'له رصيد عندنا' : 'الحساب مسدّد')),
               if (str(c!['phone']).isNotEmpty) Text('📞 ${c!['phone']}'),
               if (str(c!['address']).isNotEmpty) Text(str(c!['address'])),
             ]),
@@ -317,9 +317,9 @@ class _CD extends State<CustomerDetail> {
                 title: Text(str(r['desc'])),
                 subtitle: Text([if (r['date'] != '') fmtDate(r['date']), if (str(r['orig']).isNotEmpty) str(r['orig'])].join('\n')),
                 trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  if (debit > 0) Text('+${moneyC(debit, c!['currency'])}', style: TextStyle(color: Colors.red.shade700)),
-                  if (credit > 0) Text('-${moneyC(credit, c!['currency'])}', style: TextStyle(color: Colors.green.shade700)),
-                  Text('الرصيد: ${moneyC(r['balance'], c!['currency'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  if (debit > 0) Text('\u2066-${moneyC(debit, c!['currency'])}\u2069', style: TextStyle(color: Colors.red.shade700)),
+                  if (credit > 0) Text('+${moneyC(credit, c!['currency'])}', style: TextStyle(color: Colors.green.shade700)),
+                  Text('الرصيد: ${moneyS(r['balance'], c!['currency'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ]),
                 onTap: r['type'] == 'invoice'
                     ? () async {

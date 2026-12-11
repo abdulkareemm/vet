@@ -162,7 +162,7 @@ class _ID extends State<InvoiceDetail> {
         for (final it in items)
           ListTile(
             title: Text(str(it['product_name'])),
-            subtitle: Text('${lineLabel(it)}\nالسعر: ${moneyC(it['unit_price'], cur)} ${it['input_unit'] == 'carton' ? 'للكرتونة' : 'للقطعة'}'),
+            subtitle: Text('${lineLabel(it)}\nالسعر: ${moneyC(it['unit_price'], cur)} ${it['input_unit'] == 'carton' ? 'لل${str(it['pack_unit'])}' : 'للقطعة'}'),
             isThreeLine: true,
             trailing: Text(moneyC(it['line_total'], cur), style: const TextStyle(fontWeight: FontWeight.bold)),
           ),
@@ -249,6 +249,7 @@ class _ItD extends State<ItemDialog> {
   String get cur => str(widget.p['currency']);
   double get basePrice => dbl(widget.p[carton ? 'carton_price' : 'unit_price']);
   int get ipc => toI(widget.p['items_per_carton']);
+  String get pack => str(widget.p['pack_unit']).isEmpty ? 'كرتونة' : str(widget.p['pack_unit']);
   int get q => (pnum(qty.text) ?? 0).toInt();
   double get pr => pnum(price.text) ?? 0;
   int get pieces => carton ? q * ipc : q;
@@ -260,11 +261,11 @@ class _ItD extends State<ItemDialog> {
       title: Text(str(widget.p['name'])),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('المتوفر: ${stockLabel(stock, ipc)}'),
+          Text('المتوفر: ${stockLabel(stock, ipc, widget.p['pack_unit'])}'),
           const SizedBox(height: 10),
           const Text('وحدة الإدخال'),
           SegmentedButton<bool>(
-            segments: const [ButtonSegment(value: false, label: Text('قطعة')), ButtonSegment(value: true, label: Text('كرتونة'))],
+            segments: [const ButtonSegment(value: false, label: Text('قطعة')), ButtonSegment(value: true, label: Text(pack))],
             selected: {carton},
             onSelectionChanged: (s) => setState(() {
               carton = s.first;
@@ -272,11 +273,11 @@ class _ItD extends State<ItemDialog> {
             }),
           ),
           const SizedBox(height: 8),
-          TextField(controller: qty, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: carton ? 'عدد الكراتين' : 'عدد القطع'), onChanged: (_) => setState(() {})),
+          TextField(controller: qty, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: carton ? 'عدد ال$pack' : 'عدد القطع'), onChanged: (_) => setState(() {})),
           TextField(
               controller: price,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(labelText: '${carton ? 'سعر بيع الكرتونة' : 'سعر بيع القطعة'} (${curSym(cur)}) - قابل للتعديل'),
+              decoration: InputDecoration(labelText: '${carton ? 'سعر بيع ال$pack' : 'سعر بيع القطعة'} (${curSym(cur)}) - قابل للتعديل'),
               onChanged: (_) => setState(() {})),
           Row(children: [
             Expanded(child: Text('السعر الأساسي: ${moneyC(basePrice, cur)}', style: TextStyle(fontSize: 12, color: Colors.grey.shade600))),
@@ -290,7 +291,7 @@ class _ItD extends State<ItemDialog> {
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer, borderRadius: BorderRadius.circular(8)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(carton ? '$q كرتونة × $ipc قطعة = $pieces قطعة' : '$pieces قطعة'),
+              Text(carton ? '$q $pack × $ipc قطعة = $pieces قطعة' : '$pieces قطعة'),
               Text('الإجمالي: ${moneyC(q * pr, cur)}', style: const TextStyle(fontWeight: FontWeight.bold)),
               if (pieces > stock) const Text('⚠ الكمية أكبر من المتوفر في المخزون', style: TextStyle(color: Colors.orange)),
             ]),
@@ -311,6 +312,7 @@ class _ItD extends State<ItemDialog> {
                     'total_pieces': pieces,
                     'unit_price': pr,
                     'line_total': q * pr,
+                    'pack_unit': pack,
                   }),
           child: Text(widget.initial == null ? 'إضافة' : 'حفظ'),
         ),
@@ -381,7 +383,7 @@ class _NI extends State<NewInvoice> {
   double get baseBalance {
     if (cust == null) return 0;
     final b = dbl(cust!['balance']);
-    return (editing && toI(cust!['id']) == origCustId) ? b - origContribution : b;
+    return (editing && toI(cust!['id']) == origCustId) ? b + origContribution : b;
   }
 
   Row_ priced(Row_ p) {
@@ -415,7 +417,7 @@ class _NI extends State<NewInvoice> {
   }
 
   Future<void> pickCust() async {
-    final c = await pickFrom(context, 'ابحث عن زبون...', (q) => DB.customers(q: q), (c) => 'الرصيد: ${moneyC(c['balance'], c['currency'])}');
+    final c = await pickFrom(context, 'ابحث عن زبون...', (q) => DB.customers(q: q), (c) => 'الرصيد: ${moneyS(c['balance'], c['currency'])}');
     if (c == null) return;
     setState(() => cust = c);
     if (items.isEmpty && str(c['currency']) != currency) setState(() => currency = str(c['currency']));
@@ -426,7 +428,7 @@ class _NI extends State<NewInvoice> {
         context,
         'ابحث عن مادة...',
         (q) => DB.products(q: q),
-        (p) => '${moneyC(p['unit_price'], p['currency'])} / قطعة  |  المتوفر: ${stockLabel(toI(p['stock_pieces']), toI(p['items_per_carton']))}');
+        (p) => '${moneyC(p['unit_price'], p['currency'])} / قطعة  |  المتوفر: ${stockLabel(toI(p['stock_pieces']), toI(p['items_per_carton']), p['pack_unit'])}');
     if (p == null || !mounted) return;
     if (rate <= 1 && str(p['currency']) != currency) {
       toast(context, 'حدّد سعر الصرف أولاً (أعلى الشاشة)');
@@ -467,7 +469,7 @@ class _NI extends State<NewInvoice> {
     if (!ready) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     final prev = baseBalance;
     final inAcct = rnd(conv(total, currency, acct, rate), acct);
-    final after = prev + inAcct;
+    final after = prev - inAcct;
     final rateChanged = items.isNotEmpty && rate != appliedRate;
     return Scaffold(
       appBar: AppBar(title: Text(editing ? 'تعديل فاتورة رقم $invNumber' : 'فاتورة جديدة')),
@@ -476,9 +478,9 @@ class _NI extends State<NewInvoice> {
           padding: const EdgeInsets.all(10),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('إجمالي الفاتورة'), Text(moneyC(total, currency), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18))]),
-            if (currency != acct) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('يُحسب على الزبون'), Text(moneyC(inAcct, acct))]),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('الرصيد السابق'), Text(moneyC(prev, acct))]),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('الرصيد بعد الفاتورة'), Text(moneyC(after, acct), style: TextStyle(fontWeight: FontWeight.bold, color: balColor(after)))]),
+            if (currency != acct) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('يُخصم من حساب الزبون'), Text(moneyC(inAcct, acct))]),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('الرصيد السابق'), Text(moneyS(prev, acct))]),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('الرصيد بعد الفاتورة'), Text(moneyS(after, acct), style: TextStyle(fontWeight: FontWeight.bold, color: balColor(after)))]),
             const SizedBox(height: 8),
             FilledButton(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)), onPressed: saving ? null : save, child: Text(editing ? 'حفظ التعديلات' : 'حفظ الفاتورة')),
           ]),
@@ -489,7 +491,7 @@ class _NI extends State<NewInvoice> {
           child: ListTile(
             leading: const Icon(Icons.person),
             title: Text(cust == null ? 'اختر الزبون' : str(cust!['name'])),
-            subtitle: cust == null ? null : Text('الرصيد الحالي: ${moneyC(cust!['balance'], cust!['currency'])}'),
+            subtitle: cust == null ? null : Text('الرصيد الحالي: ${moneyS(cust!['balance'], cust!['currency'])}'),
             trailing: const Icon(Icons.arrow_drop_down),
             onTap: pickCust,
           ),

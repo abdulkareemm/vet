@@ -12,7 +12,10 @@ import '../util.dart';
 // ---------------- قراءة الملفات ----------------
 List<List<String>> readXlsx(List<int> bytes) {
   final arc = ZipDecoder().decodeBytes(bytes);
-  String text(ArchiveFile f) => utf8.decode(f.content as List<int>);
+  String text(ArchiveFile f) {
+    final t = utf8.decode(f.content as List<int>, allowMalformed: true);
+    return t.startsWith('\uFEFF') ? t.substring(1) : t; // بعض الملفات تبدأ بعلامة BOM
+  }
   final shared = <String>[];
   for (final f in arc) {
     if (f.name == 'xl/sharedStrings.xml') {
@@ -125,18 +128,59 @@ const _syn = <String, List<String>>{
   'stock': ['الكميه', 'الكميهبالقطع', 'المخزون', 'الرصيد', 'الكميهالمتوفره', 'stock', 'qty', 'quantity'],
   'min_stock': ['حدالتنبيه', 'الحدالادني', 'حدادني', 'min', 'minstock'],
   'currency': ['العمله', 'currency'],
+  'pack_unit': ['الوحده', 'وحدهالتعبئه', 'نوعالتعبئه', 'نوعالعبوه', 'العبوه', 'packunit'],
 };
 
-String _cat(String v) {
-  if (v.isEmpty) return 'أخرى';
-  if (kCats.contains(v)) return v;
+String _cat(String v) => v.trim().isEmpty ? 'أخرى' : v.trim();
+
+/// يحذف رقم/كود المادة من بداية الاسم: "01155-معلبات" ← "معلبات"
+String stripCode(String s) => s.replaceFirst(RegExp(r'^\s*\d+\s*[-–—.:]\s*'), '').trim();
+
+String _pack(String v) {
   final n = norm(v);
-  if (n.contains('قط')) return 'طعام قطط';
-  if (n.contains('كلب') || n.contains('كلاب')) return 'طعام كلاب';
-  if (n.contains('رمل')) return 'رمل';
-  if (n.contains('بيطر') || n.contains('دواء') || n.contains('ادويه')) return 'بيطري';
-  if (n.contains('اكسس')) return 'إكسسوارات';
-  return 'أخرى';
+  for (final k in kPacks) {
+    if (n == norm(k)) return k;
+  }
+  if (n.contains('علب')) return 'علبة';
+  if (n.contains('كرتون')) return 'كرتونة';
+  if (n.contains('طرد')) return 'طرد';
+  if (n.contains('باكيت') || n.contains('باكت')) return 'باكيت';
+  if (n.contains('كيس')) return 'كيس';
+  if (n.contains('شوال')) return 'شوال';
+  return 'كرتونة';
+}
+
+/// ملف "دليل المواد": عمود واحد، عناوين التصنيفات تبدأ بـ "- 01-" والمواد بـ "01155-"
+bool looksLikeGuide(List<List<String>> t) {
+  var codes = 0, total = 0;
+  for (final r in t) {
+    if (r.isEmpty || r.first.trim().isEmpty) continue;
+    total++;
+    if (RegExp(r'^\s*-?\s*\d+\s*-').hasMatch(r.first)) codes++;
+  }
+  return total > 3 && codes / total > 0.5 && t.where((r) => r.length > 2).length < total / 4;
+}
+
+Parsed parseGuide(List<List<String>> t) {
+  final out = <Row_>[];
+  var cat = 'أخرى';
+  var skipped = 0;
+  for (final r in t) {
+    final raw = r.isEmpty ? '' : r.first.trim();
+    if (raw.isEmpty || raw == 'دليل المواد' || raw == 'المادة') continue;
+    if (raw.startsWith('-')) {
+      final h = raw.replaceFirst(RegExp(r'^-\s*'), '');
+      cat = stripCode(h).isEmpty ? h : stripCode(h);
+      continue;
+    }
+    final name = stripCode(raw);
+    if (name.isEmpty) {
+      skipped++;
+      continue;
+    }
+    out.add({'name': name, 'category': cat});
+  }
+  return Parsed(out, {'name', 'category'}, skipped);
 }
 
 String? _cur(String v) {
@@ -155,6 +199,7 @@ class Parsed {
 }
 
 Parsed parseTable(List<List<String>> t, {required String defCur, required bool stockByCarton}) {
+  if (looksLikeGuide(t)) return parseGuide(t);
   int hdr = -1;
   Map<String, int> idx = {};
   for (var r = 0; r < t.length && r < 6; r++) {
@@ -178,7 +223,7 @@ Parsed parseTable(List<List<String>> t, {required String defCur, required bool s
   var skipped = 0;
   for (var i = hdr + 1; i < t.length; i++) {
     final r = t[i];
-    final name = cell(r, 'name');
+    final name = stripCode(cell(r, 'name'));
     if (name.isEmpty) {
       skipped++;
       continue;
@@ -186,7 +231,7 @@ Parsed parseTable(List<List<String>> t, {required String defCur, required bool s
     final m = <String, Object?>{'name': name};
     if (idx.containsKey('category')) m['category'] = _cat(cell(r, 'category'));
     final cur = idx.containsKey('currency') ? (_cur(cell(r, 'currency')) ?? defCur) : defCur;
-    m['currency'] = cur;
+    if (idx.containsKey('pack_unit')) m['pack_unit'] = _pack(cell(r, 'pack_unit'));
     final ipc = (pnum(cell(r, 'items_per_carton')) ?? 0).toInt();
     if (idx.containsKey('items_per_carton')) m['items_per_carton'] = ipc < 1 ? 1 : ipc;
     final n = ipc < 1 ? 1 : ipc;
@@ -196,6 +241,7 @@ Parsed parseTable(List<List<String>> t, {required String defCur, required bool s
     if (carton == null && unit != null) carton = unit * n;
     if (unit != null) m['unit_price'] = unit;
     if (carton != null) m['carton_price'] = carton;
+    if (idx.containsKey('currency') || unit != null || carton != null) m['currency'] = cur;
     if (idx.containsKey('stock')) {
       final q = pnum(cell(r, 'stock')) ?? 0;
       m['stock_pieces'] = (stockByCarton ? q * n : q).toInt();
@@ -297,6 +343,7 @@ class _II extends State<ImportItems> {
       'stock': 'الكمية',
       'min_stock': 'حد التنبيه',
       'currency': 'العملة',
+      'pack_unit': 'نوع العبوة',
     };
     return Scaffold(
       appBar: AppBar(title: const Text('استيراد مواد من Excel')),
@@ -315,7 +362,7 @@ class _II extends State<ImportItems> {
           Text('الأعمدة المفهومة: ${p.cols.map((k) => names[k]).join('، ')}'),
           Text('عدد المواد: ${p.rows.length}${p.skipped > 0 ? '   (صفوف فارغة متخطّاة: ${p.skipped})' : ''}'),
           const SizedBox(height: 12),
-          if (!p.cols.contains('currency')) ...[
+          if (!p.cols.contains('currency') && (p.cols.contains('unit_price') || p.cols.contains('carton_price'))) ...[
             const Text('عملة الأسعار في الملف'),
             SegmentedButton<String>(
               segments: [for (final k in kCurs) ButtonSegment(value: k, label: Text(curName(k)))],

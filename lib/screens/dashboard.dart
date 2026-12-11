@@ -99,7 +99,7 @@ class _S extends State<Dashboard> {
                 child: ListTile(
                   leading: const Icon(Icons.warning_amber, color: Colors.orange),
                   title: Text(str(p['name']), style: const TextStyle(color: Colors.black87)),
-                  subtitle: Text('المتبقي: ${stockLabel(toI(p['stock_pieces']), toI(p['items_per_carton']))}', style: const TextStyle(color: Colors.black54)),
+                  subtitle: Text('المتبقي: ${stockLabel(toI(p['stock_pieces']), toI(p['items_per_carton']), p['pack_unit'])}', style: const TextStyle(color: Colors.black54)),
                 ),
               ),
           ]),

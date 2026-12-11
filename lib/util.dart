@@ -39,14 +39,18 @@ double? pnum(String s) {
   return double.tryParse(b.toString());
 }
 
-String stockLabel(int pieces, int ipc) {
-  if (ipc > 1 && pieces >= 0) return '${pieces ~/ ipc} كرتونة + ${pieces % ipc} قطعة';
+const kPacks = ['كرتونة', 'علبة', 'طرد', 'باكيت', 'كيس', 'شوال'];
+
+String stockLabel(int pieces, int ipc, [Object? pack]) {
+  final pk = str(pack).isEmpty ? 'كرتونة' : str(pack);
+  if (ipc > 1 && pieces >= 0) return '${pieces ~/ ipc} $pk + ${pieces % ipc} قطعة';
   return '$pieces قطعة';
 }
 
 String lineLabel(Row_ it) {
   final q = toI(it['qty']), ipc = toI(it['items_per_carton']), p = toI(it['total_pieces']);
-  return it['input_unit'] == 'carton' ? '$q كرتونة × $ipc قطعة = $p قطعة' : '$p قطعة';
+  final pk = str(it['pack_unit']).isEmpty ? 'كرتونة' : str(it['pack_unit']);
+  return it['input_unit'] == 'carton' ? '$q $pk × $ipc قطعة = $p قطعة' : '$p قطعة';
 }
 
 void toast(BuildContext c, String m) =>
@@ -66,7 +70,15 @@ Future<bool> confirm(BuildContext c, String msg) async {
   return r ?? false;
 }
 
-Color balColor(double b) => b > 0 ? Colors.red.shade700 : Colors.green.shade700;
+/// رصيد الزبون: السالب = عليه دين (أحمر)، الموجب = له (أخضر)
+Color balColor(double b) => b < 0 ? Colors.red.shade700 : Colors.green.shade700;
+
+/// عرض الرصيد مع الإشارة (السالب يظهر دائماً بعلامة - على اليسار)
+String moneyS(Object? v, Object? cur) {
+  final d = dbl(v);
+  final s = moneyC(d.abs(), cur);
+  return d < 0 ? '\u2066-$s\u2069' : s;
+}
 
 // ---------------- العملات ----------------
 // سعر الصرف دائماً = كم ليرة سورية مقابل 1 دولار

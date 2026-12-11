@@ -20,6 +20,13 @@ class PdfService {
     }
   }
 
+  /// الرصيد بالكلمات (عليه / له) لتفادي مشاكل علامة السالب في الاتجاه RTL
+  static String _bal(double v, String cur) {
+    if (v < -0.0001) return 'عليه ${moneyC(-v, cur)}';
+    if (v > 0.0001) return 'له ${moneyC(v, cur)}';
+    return moneyC(0, cur);
+  }
+
   static pw.Widget _t(String s, {double size = 10, bool bold = false, pw.TextAlign align = pw.TextAlign.right}) =>
       pw.Text(s,
           textDirection: pw.TextDirection.rtl,
@@ -64,7 +71,7 @@ class PdfService {
     final st = await DB.statement(toI(cust['id']));
     final row = st.firstWhere((r) => r['type'] == 'invoice' && r['ref'] == inv['id']);
     final after = dbl(row['balance']);
-    final before = after - dbl(row['debit']);
+    final before = after + dbl(row['debit']);
     final cur = str(inv['currency']);
     final acct = str(cust['currency']);
     const flex = [1, 4, 5, 3, 3];
@@ -81,16 +88,16 @@ class PdfService {
           '${++n}',
           str(it['product_name']),
           lineLabel(it),
-          '${moneyC(it['unit_price'], cur)}${it['input_unit'] == 'carton' ? ' /كرتونة' : ' /قطعة'}',
+          '${moneyC(it['unit_price'], cur)}${it['input_unit'] == 'carton' ? ' /${str(it['pack_unit']).isEmpty ? 'كرتونة' : str(it['pack_unit'])}' : ' /قطعة'}',
           moneyC(it['line_total'], cur)
         ], flex),
       pw.SizedBox(height: 10),
       _kv('إجمالي الفاتورة', moneyC(inv['total'], cur), bold: true, size: 13),
       if (cur != acct) _kv('سعر الصرف', '1\$ = ${money(inv['rate'])} ل.س'),
-      if (cur != acct) _kv('يُحسب على الزبون', moneyC(row['debit'], acct)),
+      if (cur != acct) _kv('يُخصم من حساب الزبون', moneyC(row['debit'], acct)),
       pw.Divider(),
-      _kv('الرصيد السابق', moneyC(before, acct)),
-      _kv('الرصيد بعد الفاتورة', moneyC(after, acct), bold: true),
+      _kv('الرصيد السابق', _bal(before, acct)),
+      _kv('الرصيد بعد الفاتورة', _bal(after, acct), bold: true),
       if (str(inv['note']).isNotEmpty) ...[pw.SizedBox(height: 6), _t('ملاحظات: ${inv['note']}')],
       if ((shop['footer'] ?? '').isNotEmpty) ...[pw.SizedBox(height: 14), pw.Center(child: _t(shop['footer']!, align: pw.TextAlign.center))],
     ];
@@ -150,16 +157,16 @@ class PdfService {
       build: (_) => [
         ..._header(shop, 'كشف حساب'),
         _kv('الزبون', str(c['name'])),
-        _kv('الرصيد الحالي', moneyC(c['balance'], c['currency']), bold: true, size: 13),
+        _kv('الرصيد الحالي', _bal(dbl(c['balance']), str(c['currency'])), bold: true, size: 13),
         pw.SizedBox(height: 8),
-        _row(['التاريخ', 'البيان', 'مدين', 'دائن', 'الرصيد'], flex, head: true),
+        _row(['التاريخ', 'البيان', 'فواتير', 'دفعات', 'الرصيد'], flex, head: true),
         for (final r in st)
           _row([
             r['date'] == '' ? '' : fmtDate(r['date']),
             str(r['desc']) + (str(r['orig']).isEmpty ? '' : ' [${r['orig']}]'),
             dbl(r['debit']) == 0 ? '' : money(r['debit']),
             dbl(r['credit']) == 0 ? '' : money(r['credit']),
-            moneyC(r['balance'], c['currency'])
+            _bal(dbl(r['balance']), str(c['currency']))
           ], flex, nameCol: 1),
       ],
     ));

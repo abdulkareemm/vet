@@ -13,6 +13,7 @@ class _S extends State<ItemsScreen> {
   String q = '';
   String? cat;
   List<Row_> items = [];
+  List<String> cats = [];
 
   @override
   void initState() {
@@ -22,7 +23,12 @@ class _S extends State<ItemsScreen> {
 
   Future<void> load() async {
     final r = await DB.products(q: q, cat: cat);
-    if (mounted) setState(() => items = r);
+    final c = await DB.categories();
+    if (mounted) setState(() {
+      items = r;
+      cats = c;
+      if (cat != null && !c.contains(cat)) cat = null;
+    });
   }
 
   Future<void> edit(Row_? p) async {
@@ -58,7 +64,7 @@ class _S extends State<ItemsScreen> {
           SizedBox(
             height: 48,
             child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-              for (final c in [null, ...kCats])
+              for (final c in <String?>[null, ...cats])
                 Padding(
                   padding: const EdgeInsets.all(4),
                   child: ChoiceChip(
@@ -81,16 +87,17 @@ class _S extends State<ItemsScreen> {
                       final p = items[i];
                       final ipc = toI(p['items_per_carton']);
                       final stock = toI(p['stock_pieces']);
+                      final pk = str(p['pack_unit']);
                       final low = toI(p['min_stock']) > 0 && stock <= toI(p['min_stock']);
                       return Card(
                         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                         child: ListTile(
                           onTap: () => edit(p),
                           title: Text(str(p['name']), style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('${str(p['category'])}\nقطعة: ${moneyC(p['unit_price'], p['currency'])}  |  كرتونة ($ipc): ${moneyC(p['carton_price'], p['currency'])}'),
+                          subtitle: Text('${str(p['category'])}\nقطعة: ${moneyC(p['unit_price'], p['currency'])}  |  $pk ($ipc): ${moneyC(p['carton_price'], p['currency'])}'),
                           isThreeLine: true,
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                            Text(stockLabel(stock, ipc), style: TextStyle(color: low ? Colors.red : null, fontWeight: FontWeight.bold)),
+                            Text(stockLabel(stock, ipc, pk), style: TextStyle(color: low ? Colors.red : null, fontWeight: FontWeight.bold)),
                             if (low) const Text('مخزون منخفض', style: TextStyle(color: Colors.red, fontSize: 11)),
                           ]),
                         ),
@@ -112,15 +119,17 @@ class ProductForm extends StatefulWidget {
 class _PF extends State<ProductForm> {
   final key = GlobalKey<FormState>();
   late final name = TextEditingController(text: str(widget.product?['name']));
+  late final category = TextEditingController(text: widget.product == null ? '' : str(widget.product!['category']));
   late final unit = TextEditingController(text: widget.product == null ? '' : numStr(dbl(widget.product!['unit_price'])));
   late final carton = TextEditingController(text: widget.product == null ? '' : numStr(dbl(widget.product!['carton_price'])));
   late final ipc = TextEditingController(text: widget.product == null ? '1' : '${toI(widget.product!['items_per_carton'])}');
   late final stock = TextEditingController(text: widget.product == null ? '0' : '${toI(widget.product!['stock_pieces'])}');
   late final minS = TextEditingController(text: widget.product == null ? '0' : '${toI(widget.product!['min_stock'])}');
-  late String cat = widget.product == null ? kCats.first : (kCats.contains(str(widget.product!['category'])) ? str(widget.product!['category']) : 'أخرى');
+  late String cur = (widget.product == null || str(widget.product!['currency']).isEmpty) ? 'USD' : str(widget.product!['currency']);
+  late String pack = (widget.product == null || str(widget.product!['pack_unit']).isEmpty) ? 'كرتونة' : str(widget.product!['pack_unit']);
+  List<String> cats = [];
   bool auto = true;
   bool stockByCarton = false;
-  late String cur = (widget.product == null || str(widget.product!['currency']).isEmpty) ? 'USD' : str(widget.product!['currency']);
 
   @override
   void initState() {
@@ -129,6 +138,9 @@ class _PF extends State<ProductForm> {
     if (p != null) {
       auto = (dbl(p['unit_price']) * toI(p['items_per_carton']) - dbl(p['carton_price'])).abs() < 0.001;
     }
+    DB.categories().then((c) {
+      if (mounted) setState(() => cats = {...kCats, ...c}.toList());
+    });
   }
 
   void recalc() {
@@ -145,8 +157,9 @@ class _PF extends State<ProductForm> {
     await DB.save('products', {
       'id': widget.product?['id'],
       'name': name.text.trim(),
-      'category': cat,
+      'category': category.text.trim().isEmpty ? 'أخرى' : category.text.trim(),
       'currency': cur,
+      'pack_unit': pack,
       'unit_price': pnum(unit.text) ?? 0,
       'carton_price': pnum(carton.text) ?? 0,
       'items_per_carton': n,
@@ -179,12 +192,10 @@ class _PF extends State<ProductForm> {
         child: ListView(padding: const EdgeInsets.all(16), children: [
           TextFormField(controller: name, decoration: const InputDecoration(labelText: 'اسم المادة', border: OutlineInputBorder()), validator: req),
           const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            value: cat,
-            decoration: const InputDecoration(labelText: 'التصنيف', border: OutlineInputBorder()),
-            items: [for (final c in kCats) DropdownMenuItem(value: c, child: Text(c))],
-            onChanged: (v) => setState(() => cat = v!),
-          ),
+          TextFormField(controller: category, decoration: const InputDecoration(labelText: 'التصنيف (اكتب أو اختر)', border: OutlineInputBorder())),
+          Wrap(spacing: 6, children: [
+            for (final c in cats) ActionChip(label: Text(c), onPressed: () => setState(() => category.text = c)),
+          ]),
           const SizedBox(height: 12),
           const Text('عملة تسعير المادة'),
           SegmentedButton<String>(
@@ -193,10 +204,17 @@ class _PF extends State<ProductForm> {
             onSelectionChanged: (v) => setState(() => cur = v.first),
           ),
           const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: kPacks.contains(pack) ? pack : kPacks.first,
+            decoration: const InputDecoration(labelText: 'نوع العبوة الكبيرة', border: OutlineInputBorder()),
+            items: [for (final k in kPacks) DropdownMenuItem(value: k, child: Text(k))],
+            onChanged: (v) => setState(() => pack = v!),
+          ),
+          const SizedBox(height: 12),
           TextFormField(
             controller: ipc,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'عدد العناصر داخل الكرتونة', border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: 'عدد القطع داخل ال$pack', border: const OutlineInputBorder()),
             validator: (v) => (pnum(v ?? '') ?? 0) < 1 ? 'أدخل رقماً ≥ 1' : null,
             onChanged: (_) => setState(recalc),
           ),
@@ -210,7 +228,7 @@ class _PF extends State<ProductForm> {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('حساب سعر الكرتونة تلقائياً (سعر القطعة × العدد)'),
+            title: Text('حساب سعر ال$pack تلقائياً (سعر القطعة × العدد)'),
             value: auto,
             onChanged: (v) => setState(() {
               auto = v;
@@ -221,7 +239,7 @@ class _PF extends State<ProductForm> {
             controller: carton,
             enabled: !auto,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'سعر الكرتونة', border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: 'سعر ال$pack', border: const OutlineInputBorder()),
             validator: numReq,
           ),
           const SizedBox(height: 12),
@@ -236,7 +254,7 @@ class _PF extends State<ProductForm> {
             ),
             const SizedBox(width: 8),
             SegmentedButton<bool>(
-              segments: const [ButtonSegment(value: false, label: Text('قطعة')), ButtonSegment(value: true, label: Text('كرتونة'))],
+              segments: [const ButtonSegment(value: false, label: Text('قطعة')), ButtonSegment(value: true, label: Text(pack))],
               selected: {stockByCarton},
               onSelectionChanged: (s) => setState(() => stockByCarton = s.first),
             ),

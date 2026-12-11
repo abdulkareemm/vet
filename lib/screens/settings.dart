@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../backup.dart';
 import '../db.dart';
 import '../main.dart';
 import '../rate_dialog.dart';
@@ -18,8 +20,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SS extends State<SettingsScreen> {
   final name = TextEditingController(), phone = TextEditingController(), addr = TextEditingController(), footer = TextEditingController();
-
   double rate = 1;
+  bool busy = false;
 
   Future<void> loadRate() async {
     final r = await DB.rate();
@@ -46,44 +48,63 @@ class _SS extends State<SettingsScreen> {
     if (mounted) toast(context, 'تم الحفظ');
   }
 
-  Future<void> backup() async {
+  String get fileName => 'vet_backup_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.json';
+
+  Future<void> backupSave() async {
+    setState(() => busy = true);
     try {
-      await DB.close();
-      final tmp = await getTemporaryDirectory();
-      final file = 'vet_backup_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.db';
-      final dst = await File(await DB.path).copy('${tmp.path}/$file');
-      await Share.shareXFiles([XFile(dst.path)], text: 'نسخة احتياطية - مستودع البيطرية');
+      final bytes = await Backup.create();
+      final path = await FilePicker.platform.saveFile(dialogTitle: 'اختر مكان حفظ النسخة', fileName: fileName, bytes: bytes);
+      if (mounted) toast(context, path == null ? 'تم الإلغاء' : 'تم حفظ النسخة الاحتياطية');
     } catch (e) {
-      if (mounted) toast(context, 'فشل النسخ الاحتياطي: $e');
+      if (mounted) toast(context, 'تعذّر الحفظ المباشر، استخدم زر المشاركة. ($e)');
     }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> backupShare() async {
+    setState(() => busy = true);
+    try {
+      final bytes = await Backup.create();
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/$fileName');
+      await f.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles([XFile(f.path, mimeType: 'application/json')], text: 'نسخة احتياطية - مستودع البيطرية');
+    } catch (e) {
+      if (mounted) toast(context, 'فشلت المشاركة: $e');
+    }
+    if (mounted) setState(() => busy = false);
   }
 
   Future<void> restore() async {
-    final r = await FilePicker.platform.pickFiles();
-    final path = r?.files.single.path;
-    if (path == null || !mounted) return;
-    if (!await confirm(context, 'سيتم استبدال كل البيانات الحالية بالنسخة المختارة. متابعة؟')) return;
+    final r = await FilePicker.platform.pickFiles(withData: true);
+    if (r == null || r.files.isEmpty || !mounted) return;
+    final pf = r.files.single;
+    Uint8List? bytes = pf.bytes;
+    if (bytes == null && pf.path != null) bytes = await File(pf.path!).readAsBytes();
+    if (bytes == null) return toast(context, 'تعذّر قراءة الملف');
+    if (!mounted) return;
+    if (!await confirm(context, 'سيتم استبدال كل البيانات الحالية بمحتوى النسخة المختارة. متابعة؟')) return;
+    setState(() => busy = true);
     try {
-      final f = File(path);
-      final head = await f.openRead(0, 15).first;
-      if (String.fromCharCodes(head) != 'SQLite format 3') {
-        if (mounted) toast(context, 'الملف ليس نسخة احتياطية صالحة');
-        return;
-      }
-      await DB.close();
-      final target = await DB.path;
-      for (final ext in ['-wal', '-shm', '-journal']) {
-        final x = File('$target$ext');
-        if (await x.exists()) await x.delete();
-      }
-      await f.copy(target);
-      await DB.customers(); // تحقق من فتح القاعدة
+      final msg = await Backup.restore(bytes);
       if (!mounted) return;
-      toast(context, 'تمت الاستعادة بنجاح');
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(content: Text(msg), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))]),
+      );
+      if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const Home()), (_) => false);
     } catch (e) {
-      if (mounted) toast(context, 'فشلت الاستعادة: $e');
+      if (mounted) {
+        setState(() => busy = false);
+        await showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(title: const Text('فشلت الاستعادة'), content: SelectableText('$e'), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))]),
+        );
+      }
     }
+    if (mounted) setState(() => busy = false);
   }
 
   @override
@@ -98,11 +119,7 @@ class _SS extends State<SettingsScreen> {
               for (final c in kPalette)
                 GestureDetector(
                   onTap: () => setThemeColor(c),
-                  child: CircleAvatar(
-                    radius: 22,
-                    backgroundColor: Color(c),
-                    child: cur == c ? const Icon(Icons.check, color: Colors.white) : null,
-                  ),
+                  child: CircleAvatar(radius: 22, backgroundColor: Color(c), child: cur == c ? const Icon(Icons.check, color: Colors.white) : null),
                 ),
             ]),
           ),
@@ -139,9 +156,13 @@ class _SS extends State<SettingsScreen> {
           const Divider(height: 40),
           const Text('النسخ الاحتياطي', style: TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          FilledButton.tonalIcon(icon: const Icon(Icons.backup), label: const Text('أخذ نسخة احتياطية (حفظ / مشاركة)'), onPressed: backup),
+          FilledButton.icon(icon: const Icon(Icons.save_alt), label: const Text('حفظ نسخة احتياطية في الهاتف'), onPressed: busy ? null : backupSave),
           const SizedBox(height: 8),
-          OutlinedButton.icon(icon: const Icon(Icons.restore), label: const Text('استعادة من نسخة احتياطية'), onPressed: restore),
+          FilledButton.tonalIcon(icon: const Icon(Icons.share), label: const Text('مشاركة نسخة (واتساب / Drive)'), onPressed: busy ? null : backupShare),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(icon: const Icon(Icons.restore), label: const Text('استعادة من نسخة احتياطية'), onPressed: busy ? null : restore),
+          const SizedBox(height: 6),
+          Text('تقبل الاستعادة ملفات النسخ الجديدة (json) وملفات النسخ القديمة (db).', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
         ]),
       );
 }

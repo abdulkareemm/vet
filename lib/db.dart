@@ -11,13 +11,14 @@ class DB {
   static Future<Database> _open() async {
     return openDatabase(
       await path,
-      version: 2,
+      version: 3,
       onCreate: (d, v) async {
         await d.execute('''CREATE TABLE products(
           id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT,
           unit_price REAL NOT NULL DEFAULT 0, carton_price REAL NOT NULL DEFAULT 0,
           items_per_carton INTEGER NOT NULL DEFAULT 1, stock_pieces INTEGER NOT NULL DEFAULT 0,
-          min_stock INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD')''');
+          min_stock INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD',
+          pack_unit TEXT NOT NULL DEFAULT 'كرتونة')''');
         await d.execute('''CREATE TABLE customers(
           id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
           opening_balance REAL NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD')''');
@@ -28,7 +29,8 @@ class DB {
         await d.execute('''CREATE TABLE invoice_items(
           id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER,
           product_name TEXT, input_unit TEXT, qty INTEGER, items_per_carton INTEGER,
-          total_pieces INTEGER, unit_price REAL, line_total REAL)''');
+          total_pieces INTEGER, unit_price REAL, line_total REAL,
+          pack_unit TEXT NOT NULL DEFAULT 'كرتونة')''');
         await d.execute('''CREATE TABLE payments(
           id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, date TEXT NOT NULL,
           amount REAL NOT NULL, method TEXT, note TEXT,
@@ -44,6 +46,12 @@ class DB {
           await d.execute('ALTER TABLE invoices ADD COLUMN edited_at TEXT');
           await d.execute("ALTER TABLE payments ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'");
           await d.execute('ALTER TABLE payments ADD COLUMN rate REAL NOT NULL DEFAULT 1');
+        }
+        if (old < 3) {
+          await d.execute("ALTER TABLE products ADD COLUMN pack_unit TEXT NOT NULL DEFAULT 'كرتونة'");
+          await d.execute("ALTER TABLE invoice_items ADD COLUMN pack_unit TEXT NOT NULL DEFAULT 'كرتونة'");
+          // تغيير اتجاه الرصيد: السالب = عليه دين
+          await d.execute('UPDATE customers SET opening_balance = -opening_balance');
         }
       },
     );
@@ -88,6 +96,11 @@ class DB {
     return d.query('products', where: w.isEmpty ? null : w.join(' AND '), whereArgs: a, orderBy: 'name');
   }
 
+  static Future<List<String>> categories() async {
+    final r = await (await db).rawQuery("SELECT DISTINCT category FROM products WHERE category IS NOT NULL AND category != '' ORDER BY category");
+    return [for (final e in r) str(e['category'])];
+  }
+
   static Future<Row_?> product(int id) async {
     final r = await (await db).query('products', where: 'id=?', whereArgs: [id]);
     return r.isEmpty ? null : r.first;
@@ -109,6 +122,7 @@ class DB {
             'min_stock': 0,
             'currency': 'USD',
             'category': 'أخرى',
+            'pack_unit': 'كرتونة',
             ...r,
           });
           added++;
@@ -141,12 +155,12 @@ class DB {
     for (final i in inv) {
       final id = toI(i['customer_id']);
       if (!bal.containsKey(id)) continue;
-      bal[id] = bal[id]! + conv(dbl(i['total']), str(i['currency']), cur[id]!, dbl(i['rate']));
+      bal[id] = bal[id]! - conv(dbl(i['total']), str(i['currency']), cur[id]!, dbl(i['rate']));
     }
     for (final x in pay) {
       final id = toI(x['customer_id']);
       if (!bal.containsKey(id)) continue;
-      bal[id] = bal[id]! - conv(dbl(x['amount']), str(x['currency']), cur[id]!, dbl(x['rate']));
+      bal[id] = bal[id]! + conv(dbl(x['amount']), str(x['currency']), cur[id]!, dbl(x['rate']));
     }
     return [for (final c in cs) {...c, 'balance': bal[toI(c['id'])]}];
   }
@@ -228,7 +242,7 @@ class DB {
       {'date': '', 'type': 'opening', 'desc': 'الرصيد الافتتاحي', 'debit': 0.0, 'credit': 0.0, 'balance': run, 'orig': '', 'ref': 0}
     ];
     for (final r in rows) {
-      run += dbl(r['debit']) - dbl(r['credit']);
+      run += dbl(r['credit']) - dbl(r['debit']);
       r['balance'] = run;
       out.add(r);
     }
@@ -268,6 +282,7 @@ class DB {
         'total_pieces': it['total_pieces'],
         'unit_price': it['unit_price'],
         'line_total': it['line_total'],
+        'pack_unit': it['pack_unit'] ?? 'كرتونة',
       });
       await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces - ? WHERE id=?',
           [toI(it['total_pieces']), it['product_id']]);
@@ -344,7 +359,7 @@ class DB {
     }
     for (final c in await customers()) {
       final b = dbl(c['balance']);
-      if (b > 0) out['debt_${c['currency']}'] = (out['debt_${c['currency']}'] ?? 0) + b;
+      if (b < 0) out['debt_${c['currency']}'] = (out['debt_${c['currency']}'] ?? 0) - b;
     }
     return out;
   }
