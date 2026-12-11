@@ -38,8 +38,12 @@ jobs:
             }
           }
           GRADLE
+      - name: Use fixed signing key (so updates install over the old version)
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
       - run: flutter pub get
-      - run: flutter build apk --release
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: vet-warehouse-apk

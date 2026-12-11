@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../util.dart';
+import 'import_items.dart';
 
 class ItemsScreen extends StatefulWidget {
   const ItemsScreen({super.key});
@@ -31,7 +32,16 @@ class _S extends State<ItemsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('المواد')),
+        appBar: AppBar(title: const Text('المواد'), actions: [
+          IconButton(
+            icon: const Icon(Icons.upload_file),
+            tooltip: 'استيراد من Excel',
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const ImportItems()));
+              load();
+            },
+          ),
+        ]),
         floatingActionButton: FloatingActionButton.extended(
             onPressed: () => edit(null), icon: const Icon(Icons.add), label: const Text('مادة جديدة')),
         body: Column(children: [

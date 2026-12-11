@@ -93,6 +93,36 @@ class DB {
     return r.isEmpty ? null : r.first;
   }
 
+  /// استيراد مواد: يطابق بالاسم؛ إن وُجدت المادة يحدّث الحقول المرسلة فقط (إن كان update=true) وإلا يتخطاها
+  static Future<(int, int, int)> importProducts(List<Row_> rows, {required bool update}) async {
+    final d = await db;
+    var added = 0, updated = 0, skipped = 0;
+    await d.transaction((t) async {
+      for (final r in rows) {
+        final ex = await t.query('products', columns: ['id'], where: 'LOWER(name)=?', whereArgs: [str(r['name']).toLowerCase()]);
+        if (ex.isEmpty) {
+          await t.insert('products', {
+            'unit_price': 0,
+            'carton_price': 0,
+            'items_per_carton': 1,
+            'stock_pieces': 0,
+            'min_stock': 0,
+            'currency': 'USD',
+            'category': 'أخرى',
+            ...r,
+          });
+          added++;
+        } else if (update) {
+          await t.update('products', r, where: 'id=?', whereArgs: [ex.first['id']]);
+          updated++;
+        } else {
+          skipped++;
+        }
+      }
+    });
+    return (added, updated, skipped);
+  }
+
   static Future<void> deleteProduct(int id) async =>
       (await db).delete('products', where: 'id=?', whereArgs: [id]);
 
