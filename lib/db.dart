@@ -11,7 +11,7 @@ class DB {
   static Future<Database> _open() async {
     return openDatabase(
       await path,
-      version: 3,
+      version: 4,
       onCreate: (d, v) async {
         await d.execute('''CREATE TABLE products(
           id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT,
@@ -30,7 +30,7 @@ class DB {
           id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER,
           product_name TEXT, input_unit TEXT, qty INTEGER, items_per_carton INTEGER,
           total_pieces INTEGER, unit_price REAL, line_total REAL,
-          pack_unit TEXT NOT NULL DEFAULT 'كرتونة')''');
+          pack_unit TEXT NOT NULL DEFAULT 'كرتونة', usd_price REAL)''');
         await d.execute('''CREATE TABLE payments(
           id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, date TEXT NOT NULL,
           amount REAL NOT NULL, method TEXT, note TEXT,
@@ -52,6 +52,14 @@ class DB {
           await d.execute("ALTER TABLE invoice_items ADD COLUMN pack_unit TEXT NOT NULL DEFAULT 'كرتونة'");
           // تغيير اتجاه الرصيد: السالب = عليه دين
           await d.execute('UPDATE customers SET opening_balance = -opening_balance');
+        }
+        if (old < 4) {
+          // سعر الإدخال بالدولار لكل بند (يُستنتج للفواتير القديمة من سعرها وسعر صرفها)
+          await d.execute('ALTER TABLE invoice_items ADD COLUMN usd_price REAL');
+          await d.execute('''UPDATE invoice_items SET usd_price = (
+            SELECT CASE WHEN i.currency='USD' OR i.rate <= 0 THEN invoice_items.unit_price
+                        ELSE invoice_items.unit_price / i.rate END
+            FROM invoices i WHERE i.id = invoice_items.invoice_id)''');
         }
       },
     );
@@ -283,6 +291,7 @@ class DB {
         'unit_price': it['unit_price'],
         'line_total': it['line_total'],
         'pack_unit': it['pack_unit'] ?? 'كرتونة',
+        'usd_price': it['usd_price'],
       });
       await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces - ? WHERE id=?',
           [toI(it['total_pieces']), it['product_id']]);

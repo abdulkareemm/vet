@@ -162,7 +162,7 @@ class _ID extends State<InvoiceDetail> {
         for (final it in items)
           ListTile(
             title: Text(str(it['product_name'])),
-            subtitle: Text('${lineLabel(it)}\nالسعر: ${moneyC(it['unit_price'], cur)} ${it['input_unit'] == 'carton' ? 'لل${str(it['pack_unit'])}' : 'للقطعة'}'),
+            subtitle: Text('${lineLabel(it)}\nالسعر: ${moneyC(it['unit_price'], cur)} ${it['input_unit'] == 'carton' ? 'لل${str(it['pack_unit'])}' : 'للقطعة'}${(cur != 'USD' && it['usd_price'] != null) ? '  (${moneyC(it['usd_price'], 'USD')})' : ''}'),
             isThreeLine: true,
             trailing: Text(moneyC(it['line_total'], cur), style: const TextStyle(fontWeight: FontWeight.bold)),
           ),
@@ -222,12 +222,14 @@ class _PK extends State<_Picker> {
       );
 }
 
-// ---------------- نافذة إضافة/تعديل بند (قطعة / كرتونة + سعر قابل للتعديل) ----------------
-// p: المادة وأسعارها محوّلة مسبقاً لعملة الفاتورة (p['currency'] = عملة الفاتورة)
+// ---------------- نافذة إضافة/تعديل بند ----------------
+// الإدخال دائماً بالدولار (p أسعارها بالدولار)، والعرض في الفاتورة بعملة الفاتورة (دولار أو ليرة) حسب سعر الصرف
 class ItemDialog extends StatefulWidget {
   final Row_ p;
   final Row_? initial;
-  const ItemDialog({super.key, required this.p, this.initial});
+  final String invCur;
+  final double rate;
+  const ItemDialog({super.key, required this.p, required this.invCur, required this.rate, this.initial});
   @override
   State<ItemDialog> createState() => _ItD();
 }
@@ -243,16 +245,19 @@ class _ItD extends State<ItemDialog> {
     final i = widget.initial;
     carton = i != null && i['input_unit'] == 'carton';
     qty = TextEditingController(text: i == null ? '1' : '${i['qty']}');
-    price = TextEditingController(text: i == null ? numStr(dbl(widget.p['unit_price'])) : numStr(dbl(i['unit_price'])));
+    price = TextEditingController(text: numStr(i == null ? dbl(widget.p['unit_price']) : dbl(i['usd_price'])));
   }
 
-  String get cur => str(widget.p['currency']);
   double get basePrice => dbl(widget.p[carton ? 'carton_price' : 'unit_price']);
   int get ipc => toI(widget.p['items_per_carton']);
   String get pack => str(widget.p['pack_unit']).isEmpty ? 'كرتونة' : str(widget.p['pack_unit']);
   int get q => (pnum(qty.text) ?? 0).toInt();
-  double get pr => pnum(price.text) ?? 0;
+  double get usd => pnum(price.text) ?? 0;
   int get pieces => carton ? q * ipc : q;
+  String get inv => widget.invCur;
+  double get unitInv => rnd(conv(usd, 'USD', inv, widget.rate), inv);
+  double get lineInv => unitInv * q;
+  bool get noRate => inv != 'USD' && widget.rate <= 1;
 
   @override
   Widget build(BuildContext context) {
@@ -261,7 +266,7 @@ class _ItD extends State<ItemDialog> {
       title: Text(str(widget.p['name'])),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('المتوفر: ${stockLabel(stock, ipc, widget.p['pack_unit'])}'),
+          Text('المتوفر: ${stockLabel(stock, ipc, pack)}'),
           const SizedBox(height: 10),
           const Text('وحدة الإدخال'),
           SegmentedButton<bool>(
@@ -277,11 +282,11 @@ class _ItD extends State<ItemDialog> {
           TextField(
               controller: price,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(labelText: '${carton ? 'سعر بيع ال$pack' : 'سعر بيع القطعة'} (${curSym(cur)}) - قابل للتعديل'),
+              decoration: InputDecoration(labelText: '${carton ? 'سعر ال$pack' : 'سعر القطعة'} بالدولار (\$) - قابل للتعديل'),
               onChanged: (_) => setState(() {})),
           Row(children: [
-            Expanded(child: Text('السعر الأساسي: ${moneyC(basePrice, cur)}', style: TextStyle(fontSize: 12, color: Colors.grey.shade600))),
-            if ((pr - basePrice).abs() > 0.0001) ...[
+            Expanded(child: Text('السعر الأساسي: ${moneyC(basePrice, 'USD')}', style: TextStyle(fontSize: 12, color: Colors.grey.shade600))),
+            if ((usd - basePrice).abs() > 0.0001) ...[
               const Text('سعر معدّل', style: TextStyle(color: Colors.orange, fontSize: 12, fontWeight: FontWeight.bold)),
               TextButton(onPressed: () => setState(() => price.text = numStr(basePrice)), child: const Text('إرجاع')),
             ],
@@ -292,7 +297,9 @@ class _ItD extends State<ItemDialog> {
             decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer, borderRadius: BorderRadius.circular(8)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(carton ? '$q $pack × $ipc قطعة = $pieces قطعة' : '$pieces قطعة'),
-              Text('الإجمالي: ${moneyC(q * pr, cur)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              if (inv != 'USD') Text('السعر في الفاتورة: ${moneyC(unitInv, inv)} ${carton ? 'لل$pack' : 'للقطعة'}'),
+              Text('الإجمالي: ${moneyC(lineInv, inv)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              if (noRate) const Text('⚠ حدّد سعر الصرف في الفاتورة أولاً', style: TextStyle(color: Colors.orange)),
               if (pieces > stock) const Text('⚠ الكمية أكبر من المتوفر في المخزون', style: TextStyle(color: Colors.orange)),
             ]),
           ),
@@ -301,7 +308,7 @@ class _ItD extends State<ItemDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
         FilledButton(
-          onPressed: q <= 0
+          onPressed: (q <= 0 || noRate)
               ? null
               : () => Navigator.pop<Row_>(context, {
                     'product_id': widget.p['id'],
@@ -310,8 +317,9 @@ class _ItD extends State<ItemDialog> {
                     'qty': q,
                     'items_per_carton': ipc,
                     'total_pieces': pieces,
-                    'unit_price': pr,
-                    'line_total': q * pr,
+                    'usd_price': usd,
+                    'unit_price': unitInv,
+                    'line_total': lineInv,
                     'pack_unit': pack,
                   }),
           child: Text(widget.initial == null ? 'إضافة' : 'حفظ'),
@@ -335,9 +343,8 @@ class _NI extends State<NewInvoice> {
   List<Row_> items = [];
   final note = TextEditingController();
   final rateCtl = TextEditingController();
-  String currency = 'USD';
+  String currency = 'USD'; // عملة تفاصيل الفاتورة (ما يظهر للزبون)
   double rate = 1;
-  double appliedRate = 1;
   final Map<int, int> orig = {}; // كميات الفاتورة الأصلية (عند التعديل) لحساب المتوفر
   int? origCustId;
   double origContribution = 0; // أثر الفاتورة الأصلية على رصيد زبونها
@@ -360,14 +367,17 @@ class _NI extends State<NewInvoice> {
       final d = await DB.invoiceFull(widget.editId!);
       final inv = d['invoice'] as Row_;
       cust = await DB.customer(toI(inv['customer_id']));
+      currency = str(inv['currency']);
+      rate = dbl(inv['rate']);
       items = (d['items'] as List).map((e) => Map<String, Object?>.from(e as Map)).toList();
       for (final it in items) {
         final k = toI(it['product_id']);
         orig[k] = (orig[k] ?? 0) + toI(it['total_pieces']);
+        if (it['usd_price'] == null) {
+          it['usd_price'] = (currency == 'USD' || rate <= 0) ? dbl(it['unit_price']) : dbl(it['unit_price']) / rate;
+        }
       }
       note.text = str(inv['note']);
-      currency = str(inv['currency']);
-      rate = dbl(inv['rate']);
       invNumber = toI(inv['number']);
       origCustId = toI(inv['customer_id']);
       origContribution = conv(dbl(inv['total']), currency, str(cust!['currency']), rate);
@@ -376,7 +386,6 @@ class _NI extends State<NewInvoice> {
       currency = str(cust!['currency']);
     }
     rateCtl.text = numStr(rate);
-    appliedRate = rate;
     if (mounted) setState(() => ready = true);
   }
 
@@ -386,55 +395,57 @@ class _NI extends State<NewInvoice> {
     return (editing && toI(cust!['id']) == origCustId) ? b + origContribution : b;
   }
 
+  /// أسعار المادة بالدولار (الإدخال دائماً بالدولار)
   Row_ priced(Row_ p) {
     final pc = str(p['currency']);
     return {
       ...p,
-      'currency': currency,
-      'unit_price': rnd(conv(dbl(p['unit_price']), pc, currency, rate), currency),
-      'carton_price': rnd(conv(dbl(p['carton_price']), pc, currency, rate), currency),
+      'currency': 'USD',
+      'unit_price': rnd(conv(dbl(p['unit_price']), pc, 'USD', rate), 'USD'),
+      'carton_price': rnd(conv(dbl(p['carton_price']), pc, 'USD', rate), 'USD'),
       'stock_pieces': toI(p['stock_pieces']) + (orig[toI(p['id'])] ?? 0),
     };
   }
 
-  Future<void> reprice() async {
+  /// يعيد حساب أسعار البنود بعملة الفاتورة وسعر الصرف الحالي انطلاقاً من سعر الدولار المُدخل
+  void recalc() {
     for (var i = 0; i < items.length; i++) {
-      final prod = await DB.product(toI(items[i]['product_id']));
-      if (prod == null) continue;
-      final key = items[i]['input_unit'] == 'carton' ? 'carton_price' : 'unit_price';
-      final price = rnd(conv(dbl(prod[key]), str(prod['currency']), currency, rate), currency);
-      items[i] = {...items[i], 'unit_price': price, 'line_total': price * toI(items[i]['qty'])};
+      final unit = rnd(conv(dbl(items[i]['usd_price']), 'USD', currency, rate), currency);
+      items[i] = {...items[i], 'unit_price': unit, 'line_total': unit * toI(items[i]['qty'])};
     }
-    appliedRate = rate;
-    if (mounted) setState(() {});
   }
 
-  Future<void> setCurrency(String c) async {
+  void setCurrency(String c) {
     if (c == currency) return;
-    if (items.isNotEmpty && !await confirm(context, 'سيتم إعادة حساب أسعار البنود بالعملة الجديدة (تعديلات الأسعار اليدوية ستُلغى). متابعة؟')) return;
-    setState(() => currency = c);
-    await reprice();
+    setState(() {
+      currency = c;
+      recalc();
+    });
   }
 
   Future<void> pickCust() async {
     final c = await pickFrom(context, 'ابحث عن زبون...', (q) => DB.customers(q: q), (c) => 'الرصيد: ${moneyS(c['balance'], c['currency'])}');
     if (c == null) return;
     setState(() => cust = c);
-    if (items.isEmpty && str(c['currency']) != currency) setState(() => currency = str(c['currency']));
+    if (items.isEmpty && str(c['currency']) != currency) setCurrency(str(c['currency']));
   }
 
   Future<void> addItem() async {
+    if (currency != 'USD' && rate <= 1) {
+      toast(context, 'حدّد سعر الصرف أولاً (أعلى الشاشة)');
+      return;
+    }
     final p = await pickFrom(
         context,
         'ابحث عن مادة...',
         (q) => DB.products(q: q),
         (p) => '${moneyC(p['unit_price'], p['currency'])} / قطعة  |  المتوفر: ${stockLabel(toI(p['stock_pieces']), toI(p['items_per_carton']), p['pack_unit'])}');
     if (p == null || !mounted) return;
-    if (rate <= 1 && str(p['currency']) != currency) {
-      toast(context, 'حدّد سعر الصرف أولاً (أعلى الشاشة)');
+    if (rate <= 1 && str(p['currency']) == 'SYP') {
+      toast(context, 'هذه المادة مسعّرة بالليرة، حدّد سعر الصرف أولاً');
       return;
     }
-    final it = await showDialog<Row_>(context: context, builder: (_) => ItemDialog(p: priced(p)));
+    final it = await showDialog<Row_>(context: context, builder: (_) => ItemDialog(p: priced(p), invCur: currency, rate: rate));
     if (it != null) setState(() => items.add(it));
   }
 
@@ -442,14 +453,15 @@ class _NI extends State<NewInvoice> {
     final prod = await DB.product(toI(items[i]['product_id']));
     if (prod == null) return toast(context, 'المادة محذوفة، احذف البند وأضفه من جديد');
     if (!mounted) return;
-    final it = await showDialog<Row_>(context: context, builder: (_) => ItemDialog(p: priced(prod), initial: items[i]));
+    final it = await showDialog<Row_>(context: context, builder: (_) => ItemDialog(p: priced(prod), initial: items[i], invCur: currency, rate: rate));
     if (it != null) setState(() => items[i] = it);
   }
 
   Future<void> save() async {
     if (cust == null) return toast(context, 'اختر الزبون أولاً');
     if (items.isEmpty) return toast(context, 'أضف مادة واحدة على الأقل');
-    if (currency != acct && rate <= 1) return toast(context, 'حدّد سعر الصرف أولاً');
+    if ((currency != 'USD' || currency != acct) && rate <= 1) return toast(context, 'حدّد سعر الصرف أولاً');
+    recalc();
     setState(() => saving = true);
     final cid = toI(cust!['id']);
     if (editing) {
@@ -470,7 +482,6 @@ class _NI extends State<NewInvoice> {
     final prev = baseBalance;
     final inAcct = rnd(conv(total, currency, acct, rate), acct);
     final after = prev - inAcct;
-    final rateChanged = items.isNotEmpty && rate != appliedRate;
     return Scaffold(
       appBar: AppBar(title: Text(editing ? 'تعديل فاتورة رقم $invNumber' : 'فاتورة جديدة')),
       bottomNavigationBar: SafeArea(
@@ -500,28 +511,30 @@ class _NI extends State<NewInvoice> {
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('عملة الفاتورة'),
+              const Text('تفاصيل الفاتورة (ما يظهر للزبون) بعملة:', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
               SegmentedButton<String>(
-                segments: [for (final k in kCurs) ButtonSegment(value: k, label: Text(curName(k)))],
+                segments: const [ButtonSegment(value: 'SYP', label: Text('ليرة سورية')), ButtonSegment(value: 'USD', label: Text('دولار'))],
                 selected: {currency},
                 onSelectionChanged: (v) => setCurrency(v.first),
               ),
+              const SizedBox(height: 4),
+              Text(currency == 'SYP' ? 'تُدخل الأسعار بالدولار وتظهر في الفاتورة بالليرة حسب سعر الصرف.' : 'تُدخل الأسعار وتظهر بالدولار.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
               const SizedBox(height: 8),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: rateCtl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'سعر الصرف: 1 دولار = ؟ ليرة', isDense: true, border: OutlineInputBorder()),
-                    onChanged: (v) {
-                      final r = pnum(v);
-                      if (r != null && r > 0) setState(() => rate = r);
-                    },
-                  ),
-                ),
-                if (rateChanged) Padding(padding: const EdgeInsets.only(right: 8), child: FilledButton.tonal(onPressed: reprice, child: const Text('تطبيق على البنود'))),
-              ]),
-              if (rateChanged) const Text('غيّرت سعر الصرف: اضغط "تطبيق على البنود" لإعادة حساب الأسعار (تُلغى التعديلات اليدوية).', style: TextStyle(fontSize: 12, color: Colors.orange)),
+              TextField(
+                controller: rateCtl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'سعر الصرف لهذه الفاتورة: 1 دولار = ؟ ل.س', isDense: true, border: OutlineInputBorder()),
+                onChanged: (v) {
+                  final r = pnum(v);
+                  if (r != null && r > 0) {
+                    setState(() {
+                      rate = r;
+                      recalc();
+                    });
+                  }
+                },
+              ),
             ]),
           ),
         ),
@@ -532,7 +545,7 @@ class _NI extends State<NewInvoice> {
             child: ListTile(
               onTap: () => editItem(i),
               title: Text(str(items[i]['product_name'])),
-              subtitle: Text('${lineLabel(items[i])}\n${moneyC(items[i]['unit_price'], currency)} × ${items[i]['qty']}  (اضغط للتعديل)'),
+              subtitle: Text('${lineLabel(items[i])}\n${moneyC(items[i]['unit_price'], currency)} × ${items[i]['qty']}${currency != 'USD' ? '  (${moneyC(items[i]['usd_price'], 'USD')})' : ''}  - اضغط للتعديل'),
               isThreeLine: true,
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text(moneyC(items[i]['line_total'], currency), style: const TextStyle(fontWeight: FontWeight.bold)),
