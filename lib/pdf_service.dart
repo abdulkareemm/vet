@@ -63,7 +63,14 @@ class PdfService {
         pw.SizedBox(height: 8),
       ];
 
-  static Future<List<pw.Widget>> _invoiceWidgets(int id, Map<String, String> shop) async {
+  /// سعر الدولار للبند (للفواتير القديمة يُستنتج من سعرها وسعر صرفها)
+  static double _usdOf(Row_ it, String invCur, double invRate) {
+    if (it['usd_price'] != null) return dbl(it['usd_price']);
+    return (invCur == 'USD' || invRate <= 0) ? dbl(it['unit_price']) : dbl(it['unit_price']) / invRate;
+  }
+
+  /// sypRate != null: إخراج الفاتورة بالليرة بسعر الصرف المحدد (التخزين يبقى بالدولار)
+  static Future<List<pw.Widget>> _invoiceWidgets(int id, Map<String, String> shop, double? sypRate) async {
     final data = await DB.invoiceFull(id);
     final inv = data['invoice'] as Row_;
     final cust = data['customer'] as Row_;
@@ -72,8 +79,17 @@ class PdfService {
     final row = st.firstWhere((r) => r['type'] == 'invoice' && r['ref'] == inv['id']);
     final after = dbl(row['balance']);
     final before = after + dbl(row['debit']);
-    final cur = str(inv['currency']);
+    final cur0 = str(inv['currency']);
+    final invRate = dbl(inv['rate']);
+    final syp = sypRate != null;
+    final r = sypRate ?? 1;
+    final cur = syp ? 'SYP' : cur0;
     final acct = str(cust['currency']);
+    double unitOf(Row_ it) => syp ? rnd(conv(_usdOf(it, cur0, invRate), 'USD', 'SYP', r), 'SYP') : dbl(it['unit_price']);
+    double lineOf(Row_ it) => syp ? unitOf(it) * toI(it['qty']) : dbl(it['line_total']);
+    final total = syp ? items.fold<double>(0, (s, it) => s + lineOf(it)) : dbl(inv['total']);
+    final balCur = syp ? 'SYP' : acct;
+    double toBal(double v) => syp ? rnd(conv(v, acct, 'SYP', r), 'SYP') : v;
     const flex = [1, 4, 5, 3, 3];
     var n = 0;
     return [
@@ -88,27 +104,41 @@ class PdfService {
           '${++n}',
           str(it['product_name']),
           lineLabel(it),
-          '${moneyC(it['unit_price'], cur)}${it['input_unit'] == 'carton' ? ' /${str(it['pack_unit']).isEmpty ? 'كرتونة' : str(it['pack_unit'])}' : ' /قطعة'}',
-          moneyC(it['line_total'], cur)
+          '${moneyC(unitOf(it), cur)}${it['input_unit'] == 'carton' ? ' /${str(it['pack_unit']).isEmpty ? 'كرتونة' : str(it['pack_unit'])}' : ' /قطعة'}',
+          moneyC(lineOf(it), cur)
         ], flex),
       pw.SizedBox(height: 10),
-      _kv('إجمالي الفاتورة', moneyC(inv['total'], cur), bold: true, size: 13),
-      if (cur == 'USD' && cur != acct) _kv('سعر الصرف', '1\$ = ${money(inv['rate'])} ل.س'),
-      if (cur == 'USD' && cur != acct) _kv('يُخصم من حساب الزبون', moneyC(row['debit'], acct)),
+      _kv('إجمالي الفاتورة', moneyC(total, cur), bold: true, size: 13),
+      if (!syp && cur == 'USD' && cur != acct) _kv('سعر الصرف', '1\$ = ${money(inv['rate'])} ل.س'),
+      if (!syp && cur == 'USD' && cur != acct) _kv('يُخصم من حساب الزبون', moneyC(row['debit'], acct)),
       pw.Divider(),
-      _kv('الرصيد السابق', _bal(before, acct)),
-      _kv('الرصيد بعد الفاتورة', _bal(after, acct), bold: true),
+      _kv('الرصيد السابق', _bal(toBal(before), balCur)),
+      _kv('الرصيد النهائي بعد الفاتورة', _bal(toBal(after), balCur), bold: true),
       if (str(inv['note']).isNotEmpty) ...[pw.SizedBox(height: 6), _t('ملاحظات: ${inv['note']}')],
       if ((shop['footer'] ?? '').isNotEmpty) ...[pw.SizedBox(height: 14), pw.Center(child: _t(shop['footer']!, align: pw.TextAlign.center))],
     ];
   }
 
   /// فاتورة واحدة أو عدة فواتير مدمجة في ملف PDF واحد
-  static Future<Uint8List> invoices(List<int> ids) async {
+  static Future<Uint8List> invoices(List<int> ids, {double? sypRate}) async {
     final shop = await DB.settings();
     final doc = pw.Document(theme: await _theme());
     final list = await DB.invoices(ids: ids);
     final sorted = list.map((e) => toI(e['id'])).toList();
+    // مبلغ كل فاتورة وعملته في صفحة الملخص (بالليرة عند الإخراج بالليرة)
+    final amt = <int, double>{};
+    final curOf = <int, String>{};
+    for (final e in list) {
+      final id = toI(e['id']);
+      if (sypRate == null) {
+        amt[id] = dbl(e['total']);
+        curOf[id] = str(e['currency']);
+      } else {
+        final its = ((await DB.invoiceFull(id))['items'] as List).cast<Row_>();
+        amt[id] = its.fold<double>(0, (s, it) => s + rnd(conv(_usdOf(it, str(e['currency']), dbl(e['rate'])), 'USD', 'SYP', sypRate), 'SYP') * toI(it['qty']));
+        curOf[id] = 'SYP';
+      }
+    }
     if (sorted.length > 1) {
       var n = 0;
       doc.addPage(pw.MultiPage(
@@ -118,13 +148,14 @@ class PdfService {
         build: (_) {
           final totals = <String, double>{};
           for (final e in list) {
-            totals[str(e['currency'])] = (totals[str(e['currency'])] ?? 0) + dbl(e['total']);
+            final k = curOf[toI(e['id'])]!;
+            totals[k] = (totals[k] ?? 0) + amt[toI(e['id'])]!;
           }
           return [
             ..._header(shop, 'ملخص الفواتير'),
             _row(['#', 'الزبون', 'رقم الفاتورة', 'التاريخ', 'المبلغ'], [1, 4, 3, 4, 3], head: true),
             for (final e in list)
-              _row(['${++n}', str(e['customer_name']), '${e['number']}', fmtDate(e['date']), moneyC(e['total'], e['currency'])], [1, 4, 3, 4, 3]),
+              _row(['${++n}', str(e['customer_name']), '${e['number']}', fmtDate(e['date']), moneyC(amt[toI(e['id'])], curOf[toI(e['id'])])], [1, 4, 3, 4, 3]),
             pw.SizedBox(height: 10),
             _kv('عدد الفواتير', '${list.length}'),
             for (final k in totals.keys) _kv('المجموع (${curName(k)})', moneyC(totals[k], k), bold: true, size: 13),
@@ -133,7 +164,7 @@ class PdfService {
       ));
     }
     for (final id in sorted) {
-      final w = await _invoiceWidgets(id, shop);
+      final w = await _invoiceWidgets(id, shop, sypRate);
       doc.addPage(pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         textDirection: pw.TextDirection.rtl,
@@ -144,29 +175,34 @@ class PdfService {
     return doc.save();
   }
 
-  static Future<Uint8List> statement(int cid) async {
+  static Future<Uint8List> statement(int cid, {double? sypRate}) async {
     final shop = await DB.settings();
     final c = await DB.customer(cid);
     final st = await DB.statement(cid);
     final doc = pw.Document(theme: await _theme());
     const flex = [3, 5, 2, 2, 3];
+    final acct = str(c['currency']);
+    final syp = sypRate != null;
+    final r = sypRate ?? 1;
+    String amount(Object? v) => syp ? money(rnd(conv(dbl(v), acct, 'SYP', r), 'SYP')) : money(v);
+    String balance(Object? v) => syp ? _bal(rnd(conv(dbl(v), acct, 'SYP', r), 'SYP'), 'SYP') : _bal(dbl(v), acct);
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
       textDirection: pw.TextDirection.rtl,
       margin: const pw.EdgeInsets.all(28),
       build: (_) => [
-        ..._header(shop, 'كشف حساب'),
+        ..._header(shop, syp ? 'كشف حساب (بالليرة السورية)' : 'كشف حساب'),
         _kv('الزبون', str(c['name'])),
-        _kv('الرصيد الحالي', _bal(dbl(c['balance']), str(c['currency'])), bold: true, size: 13),
+        _kv('الرصيد الحالي', balance(c['balance']), bold: true, size: 13),
         pw.SizedBox(height: 8),
         _row(['التاريخ', 'البيان', 'فواتير', 'دفعات', 'الرصيد'], flex, head: true),
-        for (final r in st)
+        for (final row in st)
           _row([
-            r['date'] == '' ? '' : fmtDate(r['date']),
-            str(r['desc']) + (str(r['orig']).isEmpty ? '' : ' [${r['orig']}]'),
-            dbl(r['debit']) == 0 ? '' : money(r['debit']),
-            dbl(r['credit']) == 0 ? '' : money(r['credit']),
-            _bal(dbl(r['balance']), str(c['currency']))
+            row['date'] == '' ? '' : fmtDate(row['date']),
+            str(row['desc']) + ((syp || str(row['orig']).isEmpty) ? '' : ' [${row['orig']}]'),
+            dbl(row['debit']) == 0 ? '' : amount(row['debit']),
+            dbl(row['credit']) == 0 ? '' : amount(row['credit']),
+            balance(row['balance'])
           ], flex, nameCol: 1),
       ],
     ));

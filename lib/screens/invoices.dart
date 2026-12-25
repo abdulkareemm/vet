@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
+import '../export_syp.dart';
 import '../pdf_service.dart';
 import '../util.dart';
 
@@ -52,9 +53,11 @@ class _IS extends State<InvoicesScreen> {
                 child: Padding(
                   padding: const EdgeInsets.all(8),
                   child: Row(children: [
-                    Expanded(child: FilledButton.icon(icon: const Icon(Icons.print), label: const Text('طباعة (PDF واحد)'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'invoices', print: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: FilledButton.tonalIcon(icon: const Icon(Icons.share), label: const Text('مشاركة / حفظ'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'invoices', print: false))),
+                    Expanded(child: FilledButton.icon(icon: const Icon(Icons.print), label: const Text('طباعة'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'invoices', print: true))),
+                    const SizedBox(width: 6),
+                    Expanded(child: FilledButton.tonalIcon(icon: const Icon(Icons.share), label: const Text('مشاركة'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'invoices', print: false))),
+                    const SizedBox(width: 6),
+                    Expanded(child: FilledButton.tonalIcon(icon: const Icon(Icons.currency_exchange), label: const Text('بالليرة'), onPressed: () => exportSyp(context, (r) => PdfService.invoices(ids, sypRate: r), 'invoices-syp'))),
                   ]),
                 ),
               ),
@@ -169,6 +172,12 @@ class _ID extends State<InvoiceDetail> {
         const Divider(),
         ListTile(title: const Text('الإجمالي', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)), trailing: Text(moneyC(inv['total'], cur), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18))),
         if (str(inv['note']).isNotEmpty) ListTile(title: Text('ملاحظات: ${inv['note']}')),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          icon: const Icon(Icons.currency_exchange),
+          label: const Text('إخراج الفاتورة بالليرة السورية'),
+          onPressed: () => exportSyp(context, (r) => PdfService.invoices([widget.id], sypRate: r), 'invoice-${inv['number']}-syp'),
+        ),
       ]),
     );
   }
@@ -349,11 +358,14 @@ class _NI extends State<NewInvoice> {
   int? origCustId;
   double origContribution = 0; // أثر الفاتورة الأصلية على رصيد زبونها
   int? invNumber;
+  String origCur = 'USD';
   bool saving = false, ready = false;
 
   bool get editing => widget.editId != null;
   String get acct => cust == null ? currency : str(cust!['currency']);
   double get total => items.fold(0.0, (s, e) => s + dbl(e['line_total']));
+  // بطاقة العملة تظهر فقط للفواتير القديمة بالليرة أو لزبون حسابه بالليرة. الفواتير الجديدة تُخزَّن بالدولار دائماً
+  bool get showCur => origCur != 'USD' || acct != 'USD';
 
   @override
   void initState() {
@@ -379,11 +391,11 @@ class _NI extends State<NewInvoice> {
       }
       note.text = str(inv['note']);
       invNumber = toI(inv['number']);
+      origCur = currency;
       origCustId = toI(inv['customer_id']);
       origContribution = conv(dbl(inv['total']), currency, str(cust!['currency']), rate);
     } else if (widget.customerId != null) {
       cust = await DB.customer(widget.customerId!);
-      currency = str(cust!['currency']);
     }
     rateCtl.text = numStr(rate);
     if (mounted) setState(() => ready = true);
@@ -427,12 +439,11 @@ class _NI extends State<NewInvoice> {
     final c = await pickFrom(context, 'ابحث عن زبون...', (q) => DB.customers(q: q), (c) => 'الرصيد: ${moneyS(c['balance'], c['currency'])}');
     if (c == null) return;
     setState(() => cust = c);
-    if (items.isEmpty && str(c['currency']) != currency) setCurrency(str(c['currency']));
   }
 
   Future<void> addItem() async {
     if (currency != 'USD' && rate <= 1) {
-      toast(context, 'حدّد سعر الصرف أولاً (أعلى الشاشة)');
+      toast(context, 'حدّد سعر الصرف أولاً');
       return;
     }
     final p = await pickFrom(
@@ -460,7 +471,7 @@ class _NI extends State<NewInvoice> {
   Future<void> save() async {
     if (cust == null) return toast(context, 'اختر الزبون أولاً');
     if (items.isEmpty) return toast(context, 'أضف مادة واحدة على الأقل');
-    if ((currency != 'USD' || currency != acct) && rate <= 1) return toast(context, 'حدّد سعر الصرف أولاً');
+    if ((currency != 'USD' || currency != acct) && rate <= 1) return toast(context, 'حدّد سعر الصرف من الشاشة الرئيسية أولاً');
     recalc();
     setState(() => saving = true);
     final cid = toI(cust!['id']);
@@ -507,11 +518,11 @@ class _NI extends State<NewInvoice> {
             onTap: pickCust,
           ),
         ),
-        Card(
+        if (showCur) Card(
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('تفاصيل الفاتورة (ما يظهر للزبون) بعملة:', style: TextStyle(fontWeight: FontWeight.bold)),
+              const Text('عملة الفاتورة:', style: TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               SegmentedButton<String>(
                 segments: const [ButtonSegment(value: 'SYP', label: Text('ليرة سورية')), ButtonSegment(value: 'USD', label: Text('دولار'))],

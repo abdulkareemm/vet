@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
+import '../export_syp.dart';
 import '../pdf_service.dart';
 import '../util.dart';
 import 'invoices.dart';
@@ -127,7 +128,7 @@ class _CF extends State<CustomerForm> {
             selected: {cur},
             onSelectionChanged: c == null ? (v) => setState(() => cur = v.first) : null,
           ),
-          if (c != null) const Text('لا يمكن تغيير عملة الحساب بعد إنشائه.', style: TextStyle(fontSize: 12)),
+          Text(c != null ? 'لا يمكن تغيير عملة الحساب بعد إنشائه.' : 'يُنصح بالدولار: تبقى الديون ثابتة مهما تغيّر سعر الصرف، وتُخرَج الفواتير بالليرة عند الحاجة.', style: const TextStyle(fontSize: 12)),
           const SizedBox(height: 12),
           TextFormField(
             controller: open,
@@ -264,6 +265,7 @@ class _CD extends State<CustomerDetail> {
     return Scaffold(
       appBar: AppBar(title: Text(str(c!['name'])), actions: [
         IconButton(icon: const Icon(Icons.print), tooltip: 'طباعة كشف الحساب', onPressed: () => PdfService.run(context, () => PdfService.statement(widget.id), 'statement-${widget.id}', print: true)),
+        IconButton(icon: const Icon(Icons.currency_exchange), tooltip: 'كشف الحساب بالليرة', onPressed: () => exportSyp(context, (r) => PdfService.statement(widget.id, sypRate: r), 'statement-${widget.id}-syp')),
         IconButton(icon: const Icon(Icons.share), tooltip: 'مشاركة كشف الحساب', onPressed: () => PdfService.run(context, () => PdfService.statement(widget.id), 'statement-${widget.id}', print: false)),
         IconButton(
             icon: const Icon(Icons.edit),
