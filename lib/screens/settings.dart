@@ -22,6 +22,8 @@ class _SS extends State<SettingsScreen> {
   final name = TextEditingController(), phone = TextEditingController(), addr = TextEditingController(), footer = TextEditingController();
   double rate = 1;
   bool busy = false;
+  int pdfColor = 0xFF009688;
+  String pdfFont = 'amiri';
 
   Future<void> loadRate() async {
     final r = await DB.rate();
@@ -37,6 +39,10 @@ class _SS extends State<SettingsScreen> {
       phone.text = s['shop_phone'] ?? '';
       addr.text = s['shop_address'] ?? '';
       footer.text = s['footer'] ?? '';
+      if (mounted) setState(() {
+        pdfColor = int.tryParse(s['pdf_color'] ?? '') ?? 0xFF009688;
+        pdfFont = s['pdf_font'] ?? 'amiri';
+      });
     });
   }
 
@@ -126,6 +132,36 @@ class _SS extends State<SettingsScreen> {
           ValueListenableBuilder<bool>(
             valueListenable: darkMode,
             builder: (_, d, __) => SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('الوضع الداكن'), value: d, onChanged: setDark),
+          ),
+          const Divider(height: 32),
+          const Text('تصميم فاتورة PDF', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          const Text('لون الفاتورة'),
+          const SizedBox(height: 6),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final c in kPalette)
+              GestureDetector(
+                onTap: () async {
+                  setState(() => pdfColor = c);
+                  await DB.setSetting('pdf_color', c.toString());
+                },
+                child: CircleAvatar(radius: 20, backgroundColor: Color(c), child: pdfColor == c ? const Icon(Icons.check, color: Colors.white) : null),
+              ),
+          ]),
+          const SizedBox(height: 12),
+          const Text('الخط'),
+          const SizedBox(height: 6),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'amiri', label: Text('أميري')),
+              ButtonSegment(value: 'tajawal', label: Text('تجوال')),
+              ButtonSegment(value: 'almarai', label: Text('المراعي')),
+            ],
+            selected: {pdfFont},
+            onSelectionChanged: (v) async {
+              setState(() => pdfFont = v.first);
+              await DB.setSetting('pdf_font', v.first);
+            },
           ),
           const Divider(height: 32),
           const Text('سعر الصرف', style: TextStyle(fontWeight: FontWeight.bold)),

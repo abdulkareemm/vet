@@ -93,3 +93,6 @@ double conv(double a, String from, String to, double rate) {
 }
 
 double rnd(double v, String cur) => cur == 'SYP' ? v.roundToDouble() : (v * 100).roundToDouble() / 100;
+
+String numStr0(double v) => v == 0 ? '' : numStr(v);
+String? optNum(String? v) => (v == null || v.trim().isEmpty) ? null : (pnum(v) == null ? 'أدخل رقماً صحيحاً' : null);

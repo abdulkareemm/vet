@@ -120,11 +120,11 @@ class _PF extends State<ProductForm> {
   final key = GlobalKey<FormState>();
   late final name = TextEditingController(text: str(widget.product?['name']));
   late final category = TextEditingController(text: widget.product == null ? '' : str(widget.product!['category']));
-  late final unit = TextEditingController(text: widget.product == null ? '' : numStr(dbl(widget.product!['unit_price'])));
-  late final carton = TextEditingController(text: widget.product == null ? '' : numStr(dbl(widget.product!['carton_price'])));
-  late final ipc = TextEditingController(text: widget.product == null ? '1' : '${toI(widget.product!['items_per_carton'])}');
-  late final stock = TextEditingController(text: widget.product == null ? '0' : '${toI(widget.product!['stock_pieces'])}');
-  late final minS = TextEditingController(text: widget.product == null ? '0' : '${toI(widget.product!['min_stock'])}');
+  late final unit = TextEditingController(text: widget.product == null ? '' : numStr0(dbl(widget.product!['unit_price'])));
+  late final carton = TextEditingController(text: widget.product == null ? '' : numStr0(dbl(widget.product!['carton_price'])));
+  late final ipc = TextEditingController(text: widget.product == null ? '' : '${toI(widget.product!['items_per_carton'])}');
+  late final stock = TextEditingController(text: widget.product == null ? '' : numStr0(toI(widget.product!['stock_pieces']).toDouble()));
+  late final minS = TextEditingController(text: widget.product == null ? '' : numStr0(toI(widget.product!['min_stock']).toDouble()));
   late String cur = (widget.product == null || str(widget.product!['currency']).isEmpty) ? 'USD' : str(widget.product!['currency']);
   late String pack = (widget.product == null || str(widget.product!['pack_unit']).isEmpty) ? 'كرتونة' : str(widget.product!['pack_unit']);
   List<String> cats = [];
@@ -214,8 +214,8 @@ class _PF extends State<ProductForm> {
           TextFormField(
             controller: ipc,
             keyboardType: TextInputType.number,
-            decoration: InputDecoration(labelText: 'عدد القطع داخل ال$pack', border: const OutlineInputBorder()),
-            validator: (v) => (pnum(v ?? '') ?? 0) < 1 ? 'أدخل رقماً ≥ 1' : null,
+            decoration: InputDecoration(labelText: 'عدد القطع داخل ال$pack', hintText: 'اتركه فارغاً إذا تُباع بالقطعة فقط', border: const OutlineInputBorder()),
+            validator: (v) => (v == null || v.trim().isEmpty) ? null : ((pnum(v) ?? 0) < 1 ? 'أدخل رقماً ≥ 1' : null),
             onChanged: (_) => setState(recalc),
           ),
           const SizedBox(height: 12),
@@ -223,7 +223,7 @@ class _PF extends State<ProductForm> {
             controller: unit,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'سعر القطعة', border: OutlineInputBorder()),
-            validator: numReq,
+            validator: optNum,
             onChanged: (_) => setState(recalc),
           ),
           SwitchListTile(
@@ -240,7 +240,7 @@ class _PF extends State<ProductForm> {
             enabled: !auto,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(labelText: 'سعر ال$pack', border: const OutlineInputBorder()),
-            validator: numReq,
+            validator: optNum,
           ),
           const SizedBox(height: 12),
           Row(children: [
@@ -249,7 +249,7 @@ class _PF extends State<ProductForm> {
                 controller: stock,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'الكمية في المخزون', border: OutlineInputBorder()),
-                validator: numReq,
+                validator: optNum,
               ),
             ),
             const SizedBox(width: 8),
@@ -265,7 +265,7 @@ class _PF extends State<ProductForm> {
             controller: minS,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'حد التنبيه (بالقطع) - 0 لتعطيله', border: OutlineInputBorder()),
-            validator: numReq,
+            validator: optNum,
           ),
           const SizedBox(height: 20),
           FilledButton(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)), onPressed: submit, child: const Text('حفظ')),

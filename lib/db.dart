@@ -3,6 +3,12 @@ import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
 import 'util.dart';
 
+class ReportData {
+  double sales = 0, payments = 0;
+  int invoices = 0;
+  List<(String, double)> topQty = [], topValue = [], buyers = [], payers = [], debtors = [], monthly = [];
+}
+
 class DB {
   static Database? _db;
   static Future<String> get path async => p.join(await getDatabasesPath(), 'vet_warehouse.db');
@@ -355,6 +361,73 @@ class DB {
       await t.delete('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
       await t.delete('invoices', where: 'id=?', whereArgs: [id]);
     });
+  }
+
+  // ---------- التقارير (كل المبالغ بالدولار) ----------
+  static const _months = ['كانون2', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين1', 'تشرين2', 'كانون1'];
+
+  static Future<ReportData> reports(DateTime? from) async {
+    final d = await db;
+    final f = from?.toIso8601String();
+    final a = f == null ? <Object?>[] : <Object?>[f];
+    double usd(Object? amt, Object? cur, Object? rate) => conv(dbl(amt), str(cur), 'USD', dbl(rate));
+    List<(String, double)> top(Map<String, double> m, [int n = 8]) {
+      final l = [for (final e in m.entries) (e.key, e.value)]..sort((x, y) => y.$2.compareTo(x.$2));
+      return l.where((e) => e.$2 > 0).take(n).toList();
+    }
+
+    final r = ReportData();
+    final inv = await d.rawQuery('SELECT i.total, i.currency, i.rate, c.name AS cname FROM invoices i JOIN customers c ON c.id=i.customer_id ${f == null ? '' : 'WHERE i.date >= ?'}', a);
+    final buyers = <String, double>{};
+    for (final x in inv) {
+      final v = usd(x['total'], x['currency'], x['rate']);
+      r.sales += v;
+      buyers[str(x['cname'])] = (buyers[str(x['cname'])] ?? 0) + v;
+    }
+    r.invoices = inv.length;
+    r.buyers = top(buyers);
+
+    final its = await d.rawQuery('SELECT it.product_name AS pname, it.total_pieces AS pcs, it.line_total AS lt, i.currency, i.rate FROM invoice_items it JOIN invoices i ON i.id=it.invoice_id ${f == null ? '' : 'WHERE i.date >= ?'}', a);
+    final qty = <String, double>{}, val = <String, double>{};
+    for (final x in its) {
+      final k = str(x['pname']);
+      qty[k] = (qty[k] ?? 0) + dbl(x['pcs']);
+      val[k] = (val[k] ?? 0) + usd(x['lt'], x['currency'], x['rate']);
+    }
+    r.topQty = top(qty);
+    r.topValue = top(val);
+
+    final pays = await d.rawQuery('SELECT p.amount, p.currency, p.rate, c.name AS cname FROM payments p JOIN customers c ON c.id=p.customer_id ${f == null ? '' : 'WHERE p.date >= ?'}', a);
+    final payers = <String, double>{};
+    for (final x in pays) {
+      final v = usd(x['amount'], x['currency'], x['rate']);
+      r.payments += v;
+      payers[str(x['cname'])] = (payers[str(x['cname'])] ?? 0) + v;
+    }
+    r.payers = top(payers);
+
+    final rt = await rate();
+    final debts = <String, double>{};
+    for (final c in await customers()) {
+      final b = dbl(c['balance']);
+      if (b < 0) debts[str(c['name'])] = conv(-b, str(c['currency']), 'USD', rt);
+    }
+    r.debtors = top(debts);
+
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month - 5, 1);
+    final byM = <String, double>{};
+    for (var m = 0; m < 6; m++) {
+      final dt = DateTime(now.year, now.month - 5 + m, 1);
+      byM[DateFormat('yyyy-MM').format(dt)] = 0;
+    }
+    final mi = await d.rawQuery('SELECT date, total, currency, rate FROM invoices WHERE date >= ?', [start.toIso8601String()]);
+    for (final x in mi) {
+      final k = str(x['date']).substring(0, 7);
+      if (byM.containsKey(k)) byM[k] = byM[k]! + usd(x['total'], x['currency'], x['rate']);
+    }
+    r.monthly = [for (final e in byM.entries) (_months[int.parse(e.key.substring(5)) - 1], e.value)];
+    return r;
   }
 
   // ---------- إحصائيات وإعدادات ----------

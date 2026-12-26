@@ -59,7 +59,7 @@ class _S extends State<CustomersScreen> {
                       return Card(
                         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                         child: ListTile(
-                          leading: const CircleAvatar(child: Icon(Icons.person)),
+                          leading: CircleAvatar(backgroundColor: balColor(b).withAlpha(40), child: Text(str(c['name']).isEmpty ? '?' : str(c['name']).substring(0, 1), style: TextStyle(color: balColor(b), fontWeight: FontWeight.bold))),
                           title: Text(str(c['name']), style: const TextStyle(fontWeight: FontWeight.bold)),
                           subtitle: Text(str(c['phone'])),
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -91,7 +91,7 @@ class _CF extends State<CustomerForm> {
   late final name = TextEditingController(text: str(widget.customer?['name']));
   late final phone = TextEditingController(text: str(widget.customer?['phone']));
   late final addr = TextEditingController(text: str(widget.customer?['address']));
-  late final open = TextEditingController(text: widget.customer == null ? '0' : numStr(dbl(widget.customer!['opening_balance'])));
+  late final open = TextEditingController(text: widget.customer == null ? '' : numStr0(dbl(widget.customer!['opening_balance'])));
   late String cur = (widget.customer == null || str(widget.customer!['currency']).isEmpty) ? 'USD' : str(widget.customer!['currency']);
 
   @override
@@ -134,7 +134,7 @@ class _CF extends State<CustomerForm> {
             controller: open,
             keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
             decoration: const InputDecoration(labelText: 'الرصيد الافتتاحي (مثال: -3000 = عليه دين، 3000 = له)', border: OutlineInputBorder()),
-            validator: (v) => pnum(v ?? '') == null ? 'أدخل رقماً' : null,
+            validator: (v) => (v == null || v.trim().isEmpty || pnum(v) != null) ? null : 'أدخل رقماً',
           ),
           const SizedBox(height: 20),
           FilledButton(

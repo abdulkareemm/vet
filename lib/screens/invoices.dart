@@ -253,11 +253,12 @@ class _ItD extends State<ItemDialog> {
     super.initState();
     final i = widget.initial;
     carton = i != null && i['input_unit'] == 'carton';
-    qty = TextEditingController(text: i == null ? '1' : '${i['qty']}');
-    price = TextEditingController(text: numStr(i == null ? dbl(widget.p['unit_price']) : dbl(i['usd_price'])));
+    qty = TextEditingController(text: i == null ? '' : '${i['qty']}');
+    price = TextEditingController(text: i == null ? numStr0(dbl(widget.p['unit_price'])) : numStr0(dbl(i['usd_price'])));
   }
 
   double get basePrice => dbl(widget.p[carton ? 'carton_price' : 'unit_price']);
+  String get baseText => numStr0(basePrice);
   int get ipc => toI(widget.p['items_per_carton']);
   String get pack => str(widget.p['pack_unit']).isEmpty ? 'كرتونة' : str(widget.p['pack_unit']);
   int get q => (pnum(qty.text) ?? 0).toInt();
@@ -283,11 +284,11 @@ class _ItD extends State<ItemDialog> {
             selected: {carton},
             onSelectionChanged: (s) => setState(() {
               carton = s.first;
-              price.text = numStr(basePrice);
+              price.text = baseText;
             }),
           ),
           const SizedBox(height: 8),
-          TextField(controller: qty, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: carton ? 'عدد ال$pack' : 'عدد القطع'), onChanged: (_) => setState(() {})),
+          TextField(controller: qty, autofocus: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: carton ? 'عدد ال$pack' : 'عدد القطع'), onChanged: (_) => setState(() {})),
           TextField(
               controller: price,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -297,7 +298,7 @@ class _ItD extends State<ItemDialog> {
             Expanded(child: Text('السعر الأساسي: ${moneyC(basePrice, 'USD')}', style: TextStyle(fontSize: 12, color: Colors.grey.shade600))),
             if ((usd - basePrice).abs() > 0.0001) ...[
               const Text('سعر معدّل', style: TextStyle(color: Colors.orange, fontSize: 12, fontWeight: FontWeight.bold)),
-              TextButton(onPressed: () => setState(() => price.text = numStr(basePrice)), child: const Text('إرجاع')),
+              TextButton(onPressed: () => setState(() => price.text = baseText), child: const Text('إرجاع')),
             ],
           ]),
           const SizedBox(height: 12),

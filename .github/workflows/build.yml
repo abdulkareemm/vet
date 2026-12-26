@@ -26,6 +26,10 @@ jobs:
           mkdir -p assets/fonts
           curl -L -o assets/fonts/Amiri-Regular.ttf https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf
           curl -L -o assets/fonts/Amiri-Bold.ttf https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Bold.ttf
+          # خطوط إضافية اختيارية للفاتورة (إن فشل تحميلها يُستعمل أميري تلقائياً)
+          for f in tajawal/Tajawal-Regular tajawal/Tajawal-Bold almarai/Almarai-Regular almarai/Almarai-Bold; do
+            curl -fL -o "assets/fonts/$(basename $f).ttf" "https://github.com/google/fonts/raw/main/ofl/$f.ttf" || true
+          done
       - name: Force compileSdk 36 for plugins
         run: |
           mkdir -p ~/.gradle/init.d
