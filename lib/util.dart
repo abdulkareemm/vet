@@ -96,3 +96,9 @@ double rnd(double v, String cur) => cur == 'SYP' ? v.roundToDouble() : (v * 100)
 
 String numStr0(double v) => v == 0 ? '' : numStr(v);
 String? optNum(String? v) => (v == null || v.trim().isEmpty) ? null : (pnum(v) == null ? 'أدخل رقماً صحيحاً' : null);
+
+/// رقم الفاتورة بصيغة 0005
+String invNo(Object? n) => toI(n).toString().padLeft(4, '0');
+
+/// اسم ملف آمن (يزيل الرموز غير المسموحة ويبدّل المسافات بشرطة سفلية)
+String safeName(String s) => s.replaceAll(RegExp(r'[\\/:*?"<>|]'), '').trim().replaceAll(RegExp(r'\s+'), '_');

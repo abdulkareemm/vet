@@ -86,7 +86,7 @@ class PdfService {
         child: pw.Column(children: children),
       );
 
-  static List<pw.Widget> _header(Map<String, String> shop, String title) => [
+  static List<pw.Widget> _header(Map<String, String> shop, String? title) => [
         pw.Container(
           width: double.infinity,
           padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 14),
@@ -98,14 +98,21 @@ class PdfService {
           ]),
         ),
         pw.SizedBox(height: 12),
-        pw.Center(child: _t(title, size: 17, bold: true, color: _accent, align: pw.TextAlign.center)),
-        pw.SizedBox(height: 8),
+        if (title != null) ...[
+          pw.Center(child: _t(title, size: 17, bold: true, color: _accent, align: pw.TextAlign.center)),
+          pw.SizedBox(height: 8),
+        ],
       ];
 
   static pw.Widget _footer(pw.Context c) => pw.Container(
-        alignment: pw.Alignment.center,
         margin: const pw.EdgeInsets.only(top: 8),
-        child: _t('صفحة ${c.pageNumber} من ${c.pagesCount}', size: 9, color: PdfColors.grey600, align: pw.TextAlign.center),
+        child: pw.Column(children: [
+          pw.Divider(color: PdfColors.grey400, thickness: .5, height: 6),
+          pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+            _t('تطوير المهندس عبدالكريم  0933882167', size: 7.5, color: PdfColors.grey600),
+            _t('صفحة ${c.pageNumber} من ${c.pagesCount}', size: 8, color: PdfColors.grey600, align: pw.TextAlign.left),
+          ]),
+        ]),
       );
 
   static pw.MultiPage _page(List<pw.Widget> Function(pw.Context) build) => pw.MultiPage(
@@ -145,14 +152,39 @@ class PdfService {
     double toBal(double v) => syp ? rnd(conv(v, acct, 'SYP', r), 'SYP') : v;
     const flex = [1, 4, 5, 3, 3];
     var n = 0;
+    final dateOnly = fmtDate(inv['date']).split(' ').first;
     return [
-      ..._header(shop, 'فاتورة رقم ${inv['number']}'),
-      _box([
-        _kv('الزبون', str(cust['name']), bold: true),
-        if (str(cust['phone']).isNotEmpty) _kv('الهاتف', str(cust['phone'])),
-        _kv('التاريخ', fmtDate(inv['date'])),
+      ..._header(shop, null),
+      // رقم الفاتورة (شارة بارزة) + بيانات الزبون
+      pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Container(
+          width: 118,
+          padding: const pw.EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          decoration: pw.BoxDecoration(
+            color: _tint,
+            border: pw.Border.all(color: _accent, width: 1.3),
+            borderRadius: pw.BorderRadius.all(pw.Radius.circular(10)),
+          ),
+          child: pw.Column(children: [
+            _t('فاتورة مبيعات', size: 10.5, bold: true, color: _accent, align: pw.TextAlign.center),
+            pw.SizedBox(height: 2),
+            _t('رقم', size: 8.5, color: PdfColors.grey700, align: pw.TextAlign.center),
+            _t(invNo(inv['number']), size: 26, bold: true, color: _accent, align: pw.TextAlign.center),
+            pw.SizedBox(height: 2),
+            _t(dateOnly, size: 9.5, align: pw.TextAlign.center),
+          ]),
+        ),
+        pw.SizedBox(width: 10),
+        pw.Expanded(
+          child: _box([
+            _kv('الزبون', str(cust['name']), bold: true, size: 12.5),
+            if (str(cust['phone']).isNotEmpty) _kv('الهاتف', str(cust['phone'])),
+            if (str(cust['address']).isNotEmpty) _kv('العنوان', str(cust['address'])),
+            _kv('وقت الإصدار', fmtDate(inv['date'])),
+          ]),
+        ),
       ]),
-      pw.SizedBox(height: 10),
+      pw.SizedBox(height: 12),
       _row(['#', 'المادة', 'الكمية', 'السعر', 'الإجمالي'], flex, head: true),
       for (final it in items)
         _row([
@@ -162,19 +194,38 @@ class PdfService {
           '${moneyC(unitOf(it), cur)}${it['input_unit'] == 'carton' ? ' /${str(it['pack_unit']).isEmpty ? 'كرتونة' : str(it['pack_unit'])}' : ' /قطعة'}',
           moneyC(lineOf(it), cur)
         ], flex, zebra: n.isEven),
-      pw.SizedBox(height: 12),
-      _box([
-        _kv('إجمالي الفاتورة', moneyC(total, cur), bold: true, size: 15, color: _accent),
-        if (!syp && cur == 'USD' && cur != acct) _kv('سعر الصرف', '1\$ = ${money(inv['rate'])} ل.س'),
-        if (!syp && cur == 'USD' && cur != acct) _kv('يُخصم من حساب الزبون', moneyC(row['debit'], acct)),
-      ], outline: true),
-      pw.SizedBox(height: 8),
-      _box([
-        _kv('الرصيد السابق', _bal(toBal(before), balCur), color: _balColor(toBal(before))),
-        _kv('الرصيد النهائي بعد الفاتورة', _bal(toBal(after), balCur), bold: true, size: 12.5, color: _balColor(toBal(after))),
+      pw.SizedBox(height: 14),
+      pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Expanded(
+          child: str(inv['note']).isEmpty
+              ? pw.SizedBox()
+              : _box([
+                  _t('ملاحظات', bold: true, size: 10, color: _accent),
+                  pw.SizedBox(height: 3),
+                  _t(str(inv['note'])),
+                ]),
+        ),
+        pw.SizedBox(width: 12),
+        pw.SizedBox(
+          width: 250,
+          child: pw.Column(children: [
+            _box([
+              _kv('إجمالي الفاتورة', moneyC(total, cur), bold: true, size: 15, color: _accent),
+              if (!syp && cur == 'USD' && cur != acct) _kv('سعر الصرف', '1\$ = ${money(inv['rate'])} ل.س'),
+              if (!syp && cur == 'USD' && cur != acct) _kv('يُخصم من حساب الزبون', moneyC(row['debit'], acct)),
+            ], outline: true),
+            pw.SizedBox(height: 8),
+            _box([
+              _kv('الرصيد السابق', _bal(toBal(before), balCur), color: _balColor(toBal(before))),
+              _kv('الرصيد النهائي', _bal(toBal(after), balCur), bold: true, size: 12.5, color: _balColor(toBal(after))),
+            ]),
+          ]),
+        ),
       ]),
-      if (str(inv['note']).isNotEmpty) ...[pw.SizedBox(height: 6), _t('ملاحظات: ${inv['note']}')],
-      if ((shop['footer'] ?? '').isNotEmpty) ...[pw.SizedBox(height: 14), pw.Center(child: _t(shop['footer']!, align: pw.TextAlign.center))],
+      if ((shop['footer'] ?? '').isNotEmpty) ...[
+        pw.SizedBox(height: 18),
+        pw.Center(child: _t(shop['footer']!, size: 10, color: _accent, bold: true, align: pw.TextAlign.center)),
+      ],
     ];
   }
 
@@ -229,6 +280,7 @@ class PdfService {
     return doc.save();
   }
 
+  /// كشف الحساب: الصفحة الأولى الكشف، ثم كل فاتورة موجودة فيه بالتفصيل (بالتسلسل)
   static Future<Uint8List> statement(int cid, {double? sypRate}) async {
     final shop = await DB.settings();
     _style(shop);
@@ -239,17 +291,39 @@ class PdfService {
     final acct = str(c['currency']);
     final syp = sypRate != null;
     final r = sypRate ?? 1;
-    String amount(Object? v) => syp ? money(rnd(conv(dbl(v), acct, 'SYP', r), 'SYP')) : money(v);
-    String balance(Object? v) => syp ? _bal(rnd(conv(dbl(v), acct, 'SYP', r), 'SYP'), 'SYP') : _bal(dbl(v), acct);
+    double cv(Object? v) => syp ? rnd(conv(dbl(v), acct, 'SYP', r), 'SYP') : dbl(v);
+    String amount(Object? v) => money(cv(v));
+    String balance(Object? v) => _bal(cv(v), syp ? 'SYP' : acct);
+    final invIds = [for (final x in st) if (x['type'] == 'invoice') toI(x['ref'])];
+    final sumInv = st.fold<double>(0, (s0, x) => s0 + cv(x['debit']));
+    final sumPay = st.fold<double>(0, (s0, x) => s0 + cv(x['credit']));
+    final curr = syp ? 'SYP' : acct;
+    final balNow = cv(c['balance']);
     var k = 0;
     doc.addPage(_page(
       (_) => [
         ..._header(shop, syp ? 'كشف حساب (بالليرة السورية)' : 'كشف حساب'),
-        _box([
-          _kv('الزبون', str(c['name']), bold: true),
-          _kv('الرصيد الحالي', balance(c['balance']), bold: true, size: 13, color: _balColor(dbl(c['balance']))),
+        pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+          pw.Expanded(
+            child: _box([
+              _kv('الزبون', str(c['name']), bold: true, size: 13),
+              if (str(c['phone']).isNotEmpty) _kv('الهاتف', str(c['phone'])),
+              if (str(c['address']).isNotEmpty) _kv('العنوان', str(c['address'])),
+              _kv('تاريخ الكشف', fmtDate(DateTime.now().toIso8601String())),
+            ]),
+          ),
+          pw.SizedBox(width: 10),
+          pw.SizedBox(
+            width: 215,
+            child: _box([
+              _kv('إجمالي الفواتير', moneyC(sumInv, curr)),
+              _kv('إجمالي الدفعات', moneyC(sumPay, curr)),
+              pw.Divider(color: _accent, thickness: .6, height: 8),
+              _kv('الرصيد الحالي', _bal(balNow, curr), bold: true, size: 12.5, color: _balColor(balNow)),
+            ], outline: true),
+          ),
         ]),
-        pw.SizedBox(height: 10),
+        pw.SizedBox(height: 12),
         _row(['التاريخ', 'البيان', 'فواتير', 'دفعات', 'الرصيد'], flex, head: true),
         for (final row in st)
           _row([
@@ -259,8 +333,16 @@ class PdfService {
             dbl(row['credit']) == 0 ? '' : amount(row['credit']),
             balance(row['balance'])
           ], flex, nameCol: 1, zebra: (++k).isEven),
+        if (invIds.isNotEmpty) ...[
+          pw.SizedBox(height: 10),
+          _t('تتبع هذه الصفحة ${invIds.length} فاتورة بالتفصيل (كل فاتورة في صفحة مستقلة).', size: 9, color: PdfColors.grey700),
+        ],
       ],
     ));
+    for (final id in invIds) {
+      final w = await _invoiceWidgets(id, shop, sypRate);
+      doc.addPage(_page((_) => w));
+    }
     return doc.save();
   }
 

@@ -264,9 +264,9 @@ class _CD extends State<CustomerDetail> {
     final b = dbl(c!['balance']);
     return Scaffold(
       appBar: AppBar(title: Text(str(c!['name'])), actions: [
-        IconButton(icon: const Icon(Icons.print), tooltip: 'طباعة كشف الحساب', onPressed: () => PdfService.run(context, () => PdfService.statement(widget.id), 'statement-${widget.id}', print: true)),
-        IconButton(icon: const Icon(Icons.currency_exchange), tooltip: 'كشف الحساب بالليرة', onPressed: () => exportSyp(context, (r) => PdfService.statement(widget.id, sypRate: r), 'statement-${widget.id}-syp')),
-        IconButton(icon: const Icon(Icons.share), tooltip: 'مشاركة كشف الحساب', onPressed: () => PdfService.run(context, () => PdfService.statement(widget.id), 'statement-${widget.id}', print: false)),
+        IconButton(icon: const Icon(Icons.print), tooltip: 'طباعة كشف الحساب', onPressed: () => PdfService.run(context, () => PdfService.statement(widget.id), 'كشف_حساب_${safeName(str(c!['name']))}', print: true)),
+        IconButton(icon: const Icon(Icons.currency_exchange), tooltip: 'كشف الحساب بالليرة', onPressed: () => exportSyp(context, (r) => PdfService.statement(widget.id, sypRate: r), 'كشف_حساب_${safeName(str(c!['name']))}_بالليرة')),
+        IconButton(icon: const Icon(Icons.share), tooltip: 'مشاركة كشف الحساب', onPressed: () => PdfService.run(context, () => PdfService.statement(widget.id), 'كشف_حساب_${safeName(str(c!['name']))}', print: false)),
         IconButton(
             icon: const Icon(Icons.edit),
             onPressed: () async {

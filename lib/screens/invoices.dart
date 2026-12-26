@@ -53,11 +53,11 @@ class _IS extends State<InvoicesScreen> {
                 child: Padding(
                   padding: const EdgeInsets.all(8),
                   child: Row(children: [
-                    Expanded(child: FilledButton.icon(icon: const Icon(Icons.print), label: const Text('طباعة'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'invoices', print: true))),
+                    Expanded(child: FilledButton.icon(icon: const Icon(Icons.print), label: const Text('طباعة'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'فواتير_${ids.length}', print: true))),
                     const SizedBox(width: 6),
-                    Expanded(child: FilledButton.tonalIcon(icon: const Icon(Icons.share), label: const Text('مشاركة'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'invoices', print: false))),
+                    Expanded(child: FilledButton.tonalIcon(icon: const Icon(Icons.share), label: const Text('مشاركة'), onPressed: () => PdfService.run(context, () => PdfService.invoices(ids), 'فواتير_${ids.length}', print: false))),
                     const SizedBox(width: 6),
-                    Expanded(child: FilledButton.tonalIcon(icon: const Icon(Icons.currency_exchange), label: const Text('بالليرة'), onPressed: () => exportSyp(context, (r) => PdfService.invoices(ids, sypRate: r), 'invoices-syp'))),
+                    Expanded(child: FilledButton.tonalIcon(icon: const Icon(Icons.currency_exchange), label: const Text('بالليرة'), onPressed: () => exportSyp(context, (r) => PdfService.invoices(ids, sypRate: r), 'فواتير_${ids.length}_بالليرة'))),
                   ]),
                 ),
               ),
@@ -84,7 +84,7 @@ class _IS extends State<InvoicesScreen> {
                         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                         child: ListTile(
                           leading: Checkbox(value: sel.contains(id), onChanged: (v) => setState(() => v == true ? sel.add(id) : sel.remove(id))),
-                          title: Text('فاتورة ${e['number']} - ${str(e['customer_name'])}'),
+                          title: Text('فاتورة ${invNo(e['number'])} - ${str(e['customer_name'])}'),
                           subtitle: Text('${fmtDate(e['date'])}${e['edited_at'] == null ? '' : '  •  معدّلة'}'),
                           trailing: Text(moneyC(e['total'], e['currency']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                           onTap: () async {
@@ -100,6 +100,9 @@ class _IS extends State<InvoicesScreen> {
         ]),
       );
 }
+
+/// اسم ملف الفاتورة: فاتورة_0005_اسم_الزبون
+String invFile(Row_ inv, Row_ cust, {bool syp = false}) => 'فاتورة_${invNo(inv['number'])}_${safeName(str(cust['name']))}${syp ? '_بالليرة' : ''}';
 
 // ---------------- تفاصيل فاتورة ----------------
 class InvoiceDetail extends StatefulWidget {
@@ -131,7 +134,7 @@ class _ID extends State<InvoiceDetail> {
     final items = (d!['items'] as List).cast<Row_>();
     final cur = str(inv['currency']);
     return Scaffold(
-      appBar: AppBar(title: Text('فاتورة رقم ${inv['number']}'), actions: [
+      appBar: AppBar(title: Text('فاتورة رقم ${invNo(inv['number'])}'), actions: [
         IconButton(
             icon: const Icon(Icons.edit),
             tooltip: 'تعديل الفاتورة',
@@ -139,8 +142,8 @@ class _ID extends State<InvoiceDetail> {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => NewInvoice(editId: widget.id)));
               load();
             }),
-        IconButton(icon: const Icon(Icons.print), tooltip: 'طباعة', onPressed: () => PdfService.run(context, () => PdfService.invoices([widget.id]), 'invoice-${inv['number']}', print: true)),
-        IconButton(icon: const Icon(Icons.share), tooltip: 'مشاركة / حفظ PDF', onPressed: () => PdfService.run(context, () => PdfService.invoices([widget.id]), 'invoice-${inv['number']}', print: false)),
+        IconButton(icon: const Icon(Icons.print), tooltip: 'طباعة', onPressed: () => PdfService.run(context, () => PdfService.invoices([widget.id]), invFile(inv, cust), print: true)),
+        IconButton(icon: const Icon(Icons.share), tooltip: 'مشاركة / حفظ PDF', onPressed: () => PdfService.run(context, () => PdfService.invoices([widget.id]), invFile(inv, cust), print: false)),
         IconButton(
             icon: const Icon(Icons.delete_outline),
             onPressed: () async {
@@ -176,7 +179,7 @@ class _ID extends State<InvoiceDetail> {
         FilledButton.icon(
           icon: const Icon(Icons.currency_exchange),
           label: const Text('إخراج الفاتورة بالليرة السورية'),
-          onPressed: () => exportSyp(context, (r) => PdfService.invoices([widget.id], sypRate: r), 'invoice-${inv['number']}-syp'),
+          onPressed: () => exportSyp(context, (r) => PdfService.invoices([widget.id], sypRate: r), invFile(inv, cust, syp: true)),
         ),
       ]),
     );
@@ -495,7 +498,7 @@ class _NI extends State<NewInvoice> {
     final inAcct = rnd(conv(total, currency, acct, rate), acct);
     final after = prev - inAcct;
     return Scaffold(
-      appBar: AppBar(title: Text(editing ? 'تعديل فاتورة رقم $invNumber' : 'فاتورة جديدة')),
+      appBar: AppBar(title: Text(editing ? 'تعديل فاتورة رقم ${invNo(invNumber)}' : 'فاتورة جديدة')),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(10),

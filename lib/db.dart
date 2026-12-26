@@ -227,7 +227,7 @@ class DB {
       rows.add({
         'date': i['date'],
         'type': 'invoice',
-        'desc': 'فاتورة رقم ${i['number']}${i['edited_at'] == null ? '' : ' (معدّلة)'}',
+        'desc': 'فاتورة رقم ${invNo(i['number'])}${i['edited_at'] == null ? '' : ' (معدّلة)'}',
         'debit': conv(t, str(i['currency']), acct, dbl(i['rate'])),
         'credit': 0.0,
         'orig': orig(i, t),
