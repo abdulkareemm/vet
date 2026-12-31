@@ -24,6 +24,8 @@ class _SS extends State<SettingsScreen> {
   bool busy = false;
   int pdfColor = 0xFF009688;
   String pdfFont = 'amiri';
+  final accName = TextEditingController(), accPhone = TextEditingController();
+  int accHour = 20;
 
   Future<void> loadRate() async {
     final r = await DB.rate();
@@ -39,7 +41,10 @@ class _SS extends State<SettingsScreen> {
       phone.text = s['shop_phone'] ?? '';
       addr.text = s['shop_address'] ?? '';
       footer.text = s['footer'] ?? '';
+      accName.text = s['acc_name'] ?? '';
+      accPhone.text = s['acc_phone'] ?? '';
       if (mounted) setState(() {
+        accHour = int.tryParse(s['acc_hour'] ?? '') ?? 20;
         pdfColor = int.tryParse(s['pdf_color'] ?? '') ?? 0xFF009688;
         pdfFont = s['pdf_font'] ?? 'amiri';
       });
@@ -189,6 +194,29 @@ class _SS extends State<SettingsScreen> {
           TextField(controller: footer, decoration: const InputDecoration(labelText: 'نص أسفل الفاتورة', border: OutlineInputBorder())),
           const SizedBox(height: 8),
           FilledButton(onPressed: saveShop, child: const Text('حفظ بيانات المحل')),
+          const Divider(height: 40),
+          const Text('المحاسب (إرسال التقرير اليومي عبر واتساب)', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          TextField(controller: accName, decoration: const InputDecoration(labelText: 'اسم المحاسب', border: OutlineInputBorder())),
+          const SizedBox(height: 8),
+          TextField(controller: accPhone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'رقم واتساب المحاسب (مثال: 0933123456)', border: OutlineInputBorder())),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<int>(
+            value: accHour,
+            decoration: const InputDecoration(labelText: 'وقت التذكير اليومي', border: OutlineInputBorder()),
+            items: [for (var h = 14; h <= 23; h++) DropdownMenuItem(value: h, child: Text('الساعة $h:00'))],
+            onChanged: (v) => setState(() => accHour = v ?? 20),
+          ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: () async {
+              await DB.setSetting('acc_name', accName.text.trim());
+              await DB.setSetting('acc_phone', accPhone.text.trim());
+              await DB.setSetting('acc_hour', '$accHour');
+              if (mounted) toast(context, 'تم حفظ بيانات المحاسب');
+            },
+            child: const Text('حفظ بيانات المحاسب'),
+          ),
           const Divider(height: 40),
           const Text('النسخ الاحتياطي', style: TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),

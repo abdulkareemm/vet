@@ -17,7 +17,7 @@ class DB {
   static Future<Database> _open() async {
     return openDatabase(
       await path,
-      version: 4,
+      version: 5,
       onCreate: (d, v) async {
         await d.execute('''CREATE TABLE products(
           id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT,
@@ -31,7 +31,7 @@ class DB {
         await d.execute('''CREATE TABLE invoices(
           id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, customer_id INTEGER NOT NULL,
           date TEXT NOT NULL, total REAL NOT NULL, note TEXT,
-          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1, edited_at TEXT)''');
+          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1, edited_at TEXT, sent_at TEXT)''');
         await d.execute('''CREATE TABLE invoice_items(
           id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER,
           product_name TEXT, input_unit TEXT, qty INTEGER, items_per_carton INTEGER,
@@ -40,7 +40,7 @@ class DB {
         await d.execute('''CREATE TABLE payments(
           id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, date TEXT NOT NULL,
           amount REAL NOT NULL, method TEXT, note TEXT,
-          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1)''');
+          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1, sent_at TEXT)''');
         await d.execute('CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)');
       },
       onUpgrade: (d, old, v) async {
@@ -58,6 +58,13 @@ class DB {
           await d.execute("ALTER TABLE invoice_items ADD COLUMN pack_unit TEXT NOT NULL DEFAULT 'كرتونة'");
           // تغيير اتجاه الرصيد: السالب = عليه دين
           await d.execute('UPDATE customers SET opening_balance = -opening_balance');
+        }
+        if (old < 5) {
+          // علامة "أُرسلت للمحاسب". السجلات الموجودة تُعتبر مُرسلة حتى لا تدخل في أول تقرير
+          await d.execute('ALTER TABLE invoices ADD COLUMN sent_at TEXT');
+          await d.execute('ALTER TABLE payments ADD COLUMN sent_at TEXT');
+          await d.execute('UPDATE invoices SET sent_at = date');
+          await d.execute('UPDATE payments SET sent_at = date');
         }
         if (old < 4) {
           // سعر الإدخال بالدولار لكل بند (يُستنتج للفواتير القديمة من سعرها وسعر صرفها)
@@ -347,6 +354,7 @@ class DB {
             'currency': currency,
             'rate': rate,
             'edited_at': DateTime.now().toIso8601String(),
+            'sent_at': null, // الفاتورة المعدّلة تُرسل للمحاسب من جديد
           },
           where: 'id=?',
           whereArgs: [id]);
@@ -361,6 +369,20 @@ class DB {
       await t.delete('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
       await t.delete('invoices', where: 'id=?', whereArgs: [id]);
     });
+  }
+
+  // ---------- إرسال التقرير اليومي للمحاسب ----------
+  static Future<List<Row_>> unsentInvoices() async => (await db).rawQuery(
+      'SELECT i.*, c.name AS customer_name FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.sent_at IS NULL ORDER BY i.number');
+
+  static Future<List<Row_>> unsentPayments() async => (await db).rawQuery(
+      'SELECT p.*, c.name AS customer_name FROM payments p JOIN customers c ON c.id=p.customer_id WHERE p.sent_at IS NULL ORDER BY p.date');
+
+  static Future<void> markSent(List<int> inv, List<int> pay) async {
+    final d = await db;
+    final now = DateTime.now().toIso8601String();
+    if (inv.isNotEmpty) await d.rawUpdate('UPDATE invoices SET sent_at=? WHERE id IN (${inv.join(',')})', [now]);
+    if (pay.isNotEmpty) await d.rawUpdate('UPDATE payments SET sent_at=? WHERE id IN (${pay.join(',')})', [now]);
   }
 
   // ---------- التقارير (كل المبالغ بالدولار) ----------

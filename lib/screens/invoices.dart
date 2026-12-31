@@ -85,7 +85,7 @@ class _IS extends State<InvoicesScreen> {
                         child: ListTile(
                           leading: Checkbox(value: sel.contains(id), onChanged: (v) => setState(() => v == true ? sel.add(id) : sel.remove(id))),
                           title: Text('فاتورة ${invNo(e['number'])} - ${str(e['customer_name'])}'),
-                          subtitle: Text('${fmtDate(e['date'])}${e['edited_at'] == null ? '' : '  •  معدّلة'}'),
+                          subtitle: Text('${fmtDate(e['date'])}${e['edited_at'] == null ? '' : '  •  معدّلة'}${e['sent_at'] == null ? '' : '  •  ✓ أُرسلت للمحاسب'}'),
                           trailing: Text(moneyC(e['total'], e['currency']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                           onTap: () async {
                             await Navigator.push(context, MaterialPageRoute(builder: (_) => InvoiceDetail(id: id)));

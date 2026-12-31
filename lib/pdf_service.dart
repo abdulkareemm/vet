@@ -280,6 +280,56 @@ class PdfService {
     return doc.save();
   }
 
+  /// تقرير اليوم للمحاسب: صفحة ملخص (الفواتير والدفعات والمجاميع) ثم كل فاتورة بالتفصيل
+  static Future<Uint8List> daily(List<int> invIds, List<Row_> pays) async {
+    final shop = await DB.settings();
+    _style(shop);
+    final doc = pw.Document(theme: await _theme(shop['pdf_font'] ?? 'amiri'));
+    final list = invIds.isEmpty ? <Row_>[] : await DB.invoices(ids: invIds);
+    final sales = <String, double>{}, got = <String, double>{};
+    for (final e in list) {
+      sales[str(e['currency'])] = (sales[str(e['currency'])] ?? 0) + dbl(e['total']);
+    }
+    for (final x in pays) {
+      got[str(x['currency'])] = (got[str(x['currency'])] ?? 0) + dbl(x['amount']);
+    }
+    String time(Object? d) => fmtDate(d).split(' ').last;
+    var n1 = 0, n2 = 0;
+    final today = fmtDate(DateTime.now().toIso8601String()).split(' ').first;
+    doc.addPage(_page(
+      (_) => [
+        ..._header(shop, 'تقرير يوم $today'),
+        _box([
+          _kv('عدد الفواتير', '${list.length}'),
+          for (final k in sales.keys) _kv('إجمالي المبيعات (${curName(k)})', moneyC(sales[k], k), bold: true, size: 12.5, color: _accent),
+          _kv('عدد الدفعات المستلمة', '${pays.length}'),
+          for (final k in got.keys) _kv('إجمالي الدفعات (${curName(k)})', moneyC(got[k], k), bold: true, size: 12.5, color: PdfColors.green800),
+        ], outline: true),
+        pw.SizedBox(height: 12),
+        if (list.isNotEmpty) ...[
+          _t('الفواتير', bold: true, size: 12, color: _accent),
+          pw.SizedBox(height: 4),
+          _row(['#', 'الزبون', 'الفاتورة', 'الوقت', 'المبلغ'], [1, 4, 2, 2, 3], head: true),
+          for (final e in list)
+            _row(['${++n1}', str(e['customer_name']), invNo(e['number']) + (e['edited_at'] == null ? '' : ' (معدّلة)'), time(e['date']), moneyC(e['total'], e['currency'])], [1, 4, 2, 2, 3], zebra: n1.isEven),
+          pw.SizedBox(height: 12),
+        ],
+        if (pays.isNotEmpty) ...[
+          _t('الدفعات المستلمة', bold: true, size: 12, color: PdfColors.green800),
+          pw.SizedBox(height: 4),
+          _row(['#', 'الزبون', 'الطريقة', 'الوقت', 'المبلغ'], [1, 4, 2, 2, 3], head: true),
+          for (final x in pays) _row(['${++n2}', str(x['customer_name']), str(x['method']), time(x['date']), moneyC(x['amount'], x['currency'])], [1, 4, 2, 2, 3], zebra: n2.isEven),
+        ],
+        if (list.isEmpty && pays.isEmpty) _t('لا توجد حركات جديدة.'),
+      ],
+    ));
+    for (final id in invIds) {
+      final w = await _invoiceWidgets(id, shop, null);
+      doc.addPage(_page((_) => w));
+    }
+    return doc.save();
+  }
+
   /// كشف الحساب: الصفحة الأولى الكشف، ثم كل فاتورة موجودة فيه بالتفصيل (بالتسلسل)
   static Future<Uint8List> statement(int cid, {double? sypRate}) async {
     final shop = await DB.settings();

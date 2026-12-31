@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../rate_dialog.dart';
 import '../util.dart';
+import 'accountant.dart';
 import 'customers.dart';
 import 'invoices.dart';
 import 'items.dart';
@@ -19,6 +20,7 @@ class _S extends State<Dashboard> {
   String rateDate = '';
   String shop = '';
   List<Row_> low = [];
+  int unsent = 0, accHour = 20;
 
   @override
   void initState() {
@@ -31,6 +33,8 @@ class _S extends State<Dashboard> {
     final l = await DB.lowStock();
     final r = await DB.rate();
     final set = await DB.settings();
+    final ui = await DB.unsentInvoices();
+    final up = await DB.unsentPayments();
     if (!mounted) return;
     setState(() {
       st = s;
@@ -38,6 +42,8 @@ class _S extends State<Dashboard> {
       rate = r;
       rateDate = set['rate_date'] ?? '';
       shop = set['shop_name'] ?? '';
+      unsent = ui.length + up.length;
+      accHour = int.tryParse(set['acc_hour'] ?? '') ?? 20;
     });
   }
 
@@ -124,6 +130,16 @@ class _S extends State<Dashboard> {
               ),
             ]),
           ),
+          if (unsent > 0 && DateTime.now().hour >= accHour)
+            Card(
+              color: Colors.orange.shade100,
+              child: ListTile(
+                leading: const Icon(Icons.send_to_mobile, color: Colors.deepOrange),
+                title: Text('لديك $unsent حركة لم تُرسل للمحاسب', style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.bold)),
+                subtitle: const Text('حان وقت التقرير اليومي', style: TextStyle(color: Colors.black54)),
+                trailing: FilledButton(onPressed: () => go(const AccountantScreen()), child: const Text('إرسال')),
+              ),
+            ),
           const SizedBox(height: 10),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             stat('مبيعات اليوم', lines('today'), Icons.point_of_sale, cs.primary),
@@ -135,6 +151,7 @@ class _S extends State<Dashboard> {
             action('زبون جديد', Icons.person_add_alt_1, () => go(const CustomerForm())),
             action('مادة جديدة', Icons.add_box_outlined, () => go(const ProductForm())),
             action('التقارير', Icons.bar_chart_rounded, () => go(const ReportsScreen())),
+            action('للمحاسب', Icons.send_to_mobile, () => go(const AccountantScreen())),
           ]),
           const SizedBox(height: 14),
           const Text('تنبيهات انخفاض المخزون', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
