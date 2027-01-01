@@ -125,6 +125,7 @@ class _PF extends State<ProductForm> {
   late final ipc = TextEditingController(text: widget.product == null ? '' : '${toI(widget.product!['items_per_carton'])}');
   late final stock = TextEditingController(text: widget.product == null ? '' : numStr0(toI(widget.product!['stock_pieces']).toDouble()));
   late final minS = TextEditingController(text: widget.product == null ? '' : numStr0(toI(widget.product!['min_stock']).toDouble()));
+  late final cost = TextEditingController(text: widget.product == null ? '' : numStr0(dbl(widget.product!['cost_price'])));
   late String cur = (widget.product == null || str(widget.product!['currency']).isEmpty) ? 'USD' : str(widget.product!['currency']);
   late String pack = (widget.product == null || str(widget.product!['pack_unit']).isEmpty) ? 'كرتونة' : str(widget.product!['pack_unit']);
   List<String> cats = [];
@@ -165,6 +166,7 @@ class _PF extends State<ProductForm> {
       'items_per_carton': n,
       'stock_pieces': stockByCarton ? s * n : s,
       'min_stock': (pnum(minS.text) ?? 0).toInt(),
+      'cost_price': pnum(cost.text) ?? 0,
     });
     if (mounted) Navigator.pop(context);
   }
@@ -240,6 +242,13 @@ class _PF extends State<ProductForm> {
             enabled: !auto,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(labelText: 'سعر ال$pack', border: const OutlineInputBorder()),
+            validator: optNum,
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: cost,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'سعر التكلفة للقطعة بالدولار (يُحدَّث تلقائياً عند الشراء)', border: OutlineInputBorder()),
             validator: optNum,
           ),
           const SizedBox(height: 12),

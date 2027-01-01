@@ -104,6 +104,7 @@ class _RS extends State<ReportsScreen> {
                 Row(children: [
                   stat('المبيعات', usd(x.sales), primary),
                   stat('التحصيل', usd(x.payments), Colors.green.shade700),
+                  stat('المشتريات', usd(x.purchases), Colors.brown.shade600),
                   stat('الفواتير', '${x.invoices}', Colors.orange.shade800),
                 ]),
                 section('المبيعات آخر 6 أشهر', Icons.show_chart, primary, VBarChart(data: x.monthly, color: primary, fmt: (v) => money(v))),

@@ -4,6 +4,7 @@ import '../export_syp.dart';
 import '../pdf_service.dart';
 import '../util.dart';
 import 'invoices.dart';
+import 'purchases.dart';
 
 class CustomersScreen extends StatefulWidget {
   const CustomersScreen({super.key});
@@ -323,9 +324,9 @@ class _CD extends State<CustomerDetail> {
                   if (credit > 0) Text('+${moneyC(credit, c!['currency'])}', style: TextStyle(color: Colors.green.shade700)),
                   Text('الرصيد: ${moneyS(r['balance'], c!['currency'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ]),
-                onTap: r['type'] == 'invoice'
+                onTap: (r['type'] == 'invoice' || r['type'] == 'purchase')
                     ? () async {
-                        await Navigator.push(context, MaterialPageRoute(builder: (_) => InvoiceDetail(id: toI(r['ref']))));
+                        await Navigator.push(context, MaterialPageRoute(builder: (_) => r['type'] == 'invoice' ? InvoiceDetail(id: toI(r['ref'])) : PurchaseDetail(id: toI(r['ref']))));
                         load();
                       }
                     : null,

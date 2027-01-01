@@ -114,6 +114,7 @@ class InvoiceDetail extends StatefulWidget {
 
 class _ID extends State<InvoiceDetail> {
   Map<String, Object?>? d;
+  InvDiff? diff;
 
   @override
   void initState() {
@@ -123,7 +124,11 @@ class _ID extends State<InvoiceDetail> {
 
   Future<void> load() async {
     final v = await DB.invoiceFull(widget.id);
-    if (mounted) setState(() => d = v);
+    final df = await DB.diffFor(widget.id);
+    if (mounted) setState(() {
+      d = v;
+      diff = df;
+    });
   }
 
   @override
@@ -154,6 +159,19 @@ class _ID extends State<InvoiceDetail> {
             }),
       ]),
       body: ListView(padding: const EdgeInsets.all(12), children: [
+        if (diff != null && diff!.changed)
+          Card(
+            color: Colors.orange.shade50,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.orange.shade800, width: 1.2)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('⚠ معدّلة بعد إرسالها للمحاسب', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.orange.shade900)),
+                const SizedBox(height: 4),
+                for (final l in diff!.lines) Text('• $l', style: const TextStyle(color: Colors.black87, fontSize: 13)),
+              ]),
+            ),
+          ),
         ListTile(
           title: Text(str(cust['name'])),
           subtitle: Text([

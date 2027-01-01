@@ -54,9 +54,9 @@ class PdfService {
           textAlign: align,
           style: pw.TextStyle(fontSize: size, color: color, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal));
 
-  static pw.Widget _row(List<String> cells, List<int> flex, {bool head = false, int nameCol = 1, bool zebra = false}) => pw.Container(
+  static pw.Widget _row(List<String> cells, List<int> flex, {bool head = false, int nameCol = 1, bool zebra = false, PdfColor? bg}) => pw.Container(
         decoration: pw.BoxDecoration(
-          color: head ? _accent : (zebra ? _tint : null),
+          color: head ? _accent : (bg ?? (zebra ? _tint : null)),
           border: head ? null : const pw.Border(bottom: pw.BorderSide(width: .4, color: PdfColors.grey400)),
         ),
         padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 4),
@@ -130,7 +130,7 @@ class PdfService {
   }
 
   /// sypRate != null: إخراج الفاتورة بالليرة بسعر الصرف المحدد (التخزين يبقى بالدولار)
-  static Future<List<pw.Widget>> _invoiceWidgets(int id, Map<String, String> shop, double? sypRate) async {
+  static Future<List<pw.Widget>> _invoiceWidgets(int id, Map<String, String> shop, double? sypRate, {bool showDiff = false}) async {
     final data = await DB.invoiceFull(id);
     final inv = data['invoice'] as Row_;
     final cust = data['customer'] as Row_;
@@ -153,8 +153,11 @@ class PdfService {
     const flex = [1, 4, 5, 3, 3];
     var n = 0;
     final dateOnly = fmtDate(inv['date']).split(' ').first;
+    final diff = showDiff ? await DB.diffFor(id) : null;
+    String? flagOf(Row_ it) => diff?.flags['${it['product_id']}|${it['input_unit']}'];
     return [
       ..._header(shop, null),
+      if (diff != null && diff.changed) ...[_editBanner(inv, diff), pw.SizedBox(height: 10)],
       // رقم الفاتورة (شارة بارزة) + بيانات الزبون
       pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         pw.Container(
@@ -189,11 +192,11 @@ class PdfService {
       for (final it in items)
         _row([
           '${++n}',
-          str(it['product_name']),
+          str(it['product_name']) + (flagOf(it) == null ? '' : '  [${flagOf(it)}]'),
           lineLabel(it),
           '${moneyC(unitOf(it), cur)}${it['input_unit'] == 'carton' ? ' /${str(it['pack_unit']).isEmpty ? 'كرتونة' : str(it['pack_unit'])}' : ' /قطعة'}',
           moneyC(lineOf(it), cur)
-        ], flex, zebra: n.isEven),
+        ], flex, zebra: n.isEven, bg: flagOf(it) == null ? null : PdfColors.orange100),
       pw.SizedBox(height: 14),
       pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         pw.Expanded(
@@ -228,6 +231,22 @@ class PdfService {
       ],
     ];
   }
+
+  /// شريط بارز يوضّح ما تغيّر في الفاتورة بعد إرسالها للمحاسب
+  static pw.Widget _editBanner(Row_ inv, InvDiff diff) => pw.Container(
+        width: double.infinity,
+        padding: const pw.EdgeInsets.all(10),
+        decoration: pw.BoxDecoration(
+          color: PdfColors.orange50,
+          border: pw.Border.all(color: PdfColors.orange800, width: 1.4),
+          borderRadius: pw.BorderRadius.all(pw.Radius.circular(8)),
+        ),
+        child: pw.Column(children: [
+          _t('⚠ فاتورة معدّلة بعد إرسالها سابقاً${diff.editedAt == null ? '' : ' - ${fmtDate(diff.editedAt)}'}', bold: true, size: 11.5, color: PdfColors.orange900),
+          pw.SizedBox(height: 4),
+          for (final l in diff.lines) _t('• $l', size: 10, color: PdfColors.grey900),
+        ]),
+      );
 
   /// فاتورة واحدة أو عدة فواتير مدمجة في ملف PDF واحد
   static Future<Uint8List> invoices(List<int> ids, {double? sypRate}) async {
@@ -281,7 +300,7 @@ class PdfService {
   }
 
   /// تقرير اليوم للمحاسب: صفحة ملخص (الفواتير والدفعات والمجاميع) ثم كل فاتورة بالتفصيل
-  static Future<Uint8List> daily(List<int> invIds, List<Row_> pays) async {
+  static Future<Uint8List> daily(List<int> invIds, List<Row_> pays, [List<Row_> purs = const []]) async {
     final shop = await DB.settings();
     _style(shop);
     final doc = pw.Document(theme: await _theme(shop['pdf_font'] ?? 'amiri'));
@@ -293,8 +312,14 @@ class PdfService {
     for (final x in pays) {
       got[str(x['currency'])] = (got[str(x['currency'])] ?? 0) + dbl(x['amount']);
     }
+    final buys = purs.fold<double>(0, (s0, x) => s0 + dbl(x['total']));
     String time(Object? d) => fmtDate(d).split(' ').last;
-    var n1 = 0, n2 = 0;
+    final diffs = <int, InvDiff>{};
+    for (final id in invIds) {
+      final df = await DB.diffFor(id);
+      if (df != null && df.changed) diffs[id] = df;
+    }
+    var n1 = 0, n2 = 0, n3 = 0;
     final today = fmtDate(DateTime.now().toIso8601String()).split(' ').first;
     doc.addPage(_page(
       (_) => [
@@ -304,6 +329,8 @@ class PdfService {
           for (final k in sales.keys) _kv('إجمالي المبيعات (${curName(k)})', moneyC(sales[k], k), bold: true, size: 12.5, color: _accent),
           _kv('عدد الدفعات المستلمة', '${pays.length}'),
           for (final k in got.keys) _kv('إجمالي الدفعات (${curName(k)})', moneyC(got[k], k), bold: true, size: 12.5, color: PdfColors.green800),
+          if (purs.isNotEmpty) _kv('عدد فواتير الشراء', '${purs.length}'),
+          if (purs.isNotEmpty) _kv('إجمالي المشتريات', moneyC(buys, 'USD'), bold: true, size: 12.5, color: PdfColors.brown700),
         ], outline: true),
         pw.SizedBox(height: 12),
         if (list.isNotEmpty) ...[
@@ -311,8 +338,21 @@ class PdfService {
           pw.SizedBox(height: 4),
           _row(['#', 'الزبون', 'الفاتورة', 'الوقت', 'المبلغ'], [1, 4, 2, 2, 3], head: true),
           for (final e in list)
-            _row(['${++n1}', str(e['customer_name']), invNo(e['number']) + (e['edited_at'] == null ? '' : ' (معدّلة)'), time(e['date']), moneyC(e['total'], e['currency'])], [1, 4, 2, 2, 3], zebra: n1.isEven),
+            _row(['${++n1}', str(e['customer_name']), invNo(e['number']) + (diffs.containsKey(toI(e['id'])) ? ' ⚠ معدّلة' : ''), time(e['date']), moneyC(e['total'], e['currency'])], [1, 4, 2, 2, 3], zebra: n1.isEven),
           pw.SizedBox(height: 12),
+          if (diffs.isNotEmpty) ...[
+            _box([
+              _t('⚠ فواتير معدّلة بعد إرسالها سابقاً (راجع التفاصيل)', bold: true, size: 11.5, color: PdfColors.orange900),
+              pw.SizedBox(height: 4),
+              for (final e in list)
+                if (diffs.containsKey(toI(e['id']))) ...[
+                  _t('فاتورة ${invNo(e['number'])} - ${str(e['customer_name'])}', bold: true, size: 10),
+                  for (final l in diffs[toI(e['id'])]!.lines) _t('   • $l', size: 9.5, color: PdfColors.grey900),
+                  pw.SizedBox(height: 4),
+                ],
+            ]),
+            pw.SizedBox(height: 12),
+          ],
         ],
         if (pays.isNotEmpty) ...[
           _t('الدفعات المستلمة', bold: true, size: 12, color: PdfColors.green800),
@@ -320,13 +360,114 @@ class PdfService {
           _row(['#', 'الزبون', 'الطريقة', 'الوقت', 'المبلغ'], [1, 4, 2, 2, 3], head: true),
           for (final x in pays) _row(['${++n2}', str(x['customer_name']), str(x['method']), time(x['date']), moneyC(x['amount'], x['currency'])], [1, 4, 2, 2, 3], zebra: n2.isEven),
         ],
-        if (list.isEmpty && pays.isEmpty) _t('لا توجد حركات جديدة.'),
+        if (purs.isNotEmpty) ...[
+          pw.SizedBox(height: 12),
+          _t('فواتير الشراء من الموردين', bold: true, size: 12, color: PdfColors.brown700),
+          pw.SizedBox(height: 4),
+          _row(['#', 'البائع', 'الفاتورة', 'الوقت', 'المبلغ'], [1, 4, 2, 2, 3], head: true),
+          for (final x in purs) _row(['${++n3}', str(x['party_name']), invNo(x['number']), time(x['date']), moneyC(x['total'], 'USD')], [1, 4, 2, 2, 3], zebra: n3.isEven),
+        ],
+        if (list.isEmpty && pays.isEmpty && purs.isEmpty) _t('لا توجد حركات جديدة.'),
       ],
     ));
     for (final id in invIds) {
-      final w = await _invoiceWidgets(id, shop, null);
+      final w = await _invoiceWidgets(id, shop, null, showDiff: true);
       doc.addPage(_page((_) => w));
     }
+    for (final x in purs) {
+      final w = await _purchaseWidgets(toI(x['id']), shop, null);
+      doc.addPage(_page((_) => w));
+    }
+    return doc.save();
+  }
+
+  /// فاتورة شراء (من مورد). sypRate != null: إخراج بالليرة بسعر الصرف المحدد
+  static Future<List<pw.Widget>> _purchaseWidgets(int id, Map<String, String> shop, double? sypRate) async {
+    final data = await DB.purchaseFull(id);
+    final p = data['purchase'] as Row_;
+    final party = data['party'] as Row_;
+    final items = (data['items'] as List).cast<Row_>();
+    final st = await DB.statement(toI(party['id']));
+    final row = st.firstWhere((x) => x['type'] == 'purchase' && x['ref'] == p['id']);
+    final acct = str(party['currency']);
+    final syp = sypRate != null;
+    final r = sypRate ?? 1;
+    final cur = syp ? 'SYP' : 'USD';
+    double unitOf(Row_ it) => syp ? rnd(conv(dbl(it['unit_cost']), 'USD', 'SYP', r), 'SYP') : dbl(it['unit_cost']);
+    double lineOf(Row_ it) => unitOf(it) * toI(it['qty']);
+    final total = items.fold<double>(0, (s, it) => s + lineOf(it));
+    final after = dbl(row['balance']);
+    final before = after - dbl(row['credit']);
+    final balCur = syp ? 'SYP' : acct;
+    double toBal(double v) => syp ? rnd(conv(v, acct, 'SYP', r), 'SYP') : v;
+    const flex = [1, 4, 5, 3, 3];
+    var n = 0;
+    return [
+      ..._header(shop, null),
+      pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Container(
+          width: 118,
+          padding: const pw.EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          decoration: pw.BoxDecoration(
+            color: _tint,
+            border: pw.Border.all(color: _accent, width: 1.3),
+            borderRadius: pw.BorderRadius.all(pw.Radius.circular(10)),
+          ),
+          child: pw.Column(children: [
+            _t('فاتورة شراء', size: 10.5, bold: true, color: _accent, align: pw.TextAlign.center),
+            pw.SizedBox(height: 2),
+            _t('رقم', size: 8.5, color: PdfColors.grey700, align: pw.TextAlign.center),
+            _t(invNo(p['number']), size: 26, bold: true, color: _accent, align: pw.TextAlign.center),
+            pw.SizedBox(height: 2),
+            _t(fmtDate(p['date']).split(' ').first, size: 9.5, align: pw.TextAlign.center),
+          ]),
+        ),
+        pw.SizedBox(width: 10),
+        pw.Expanded(
+          child: _box([
+            _kv('البائع / المورد', str(party['name']), bold: true, size: 12.5),
+            if (str(party['phone']).isNotEmpty) _kv('الهاتف', str(party['phone'])),
+            _kv('وقت التسجيل', fmtDate(p['date'])),
+          ]),
+        ),
+      ]),
+      pw.SizedBox(height: 12),
+      _row(['#', 'المادة', 'الكمية', 'سعر التكلفة', 'الإجمالي'], flex, head: true),
+      for (final it in items)
+        _row([
+          '${++n}',
+          str(it['product_name']),
+          lineLabel(it),
+          '${moneyC(unitOf(it), cur)}${it['input_unit'] == 'carton' ? ' /${str(it['pack_unit']).isEmpty ? 'كرتونة' : str(it['pack_unit'])}' : ' /قطعة'}',
+          moneyC(lineOf(it), cur)
+        ], flex, zebra: n.isEven),
+      pw.SizedBox(height: 14),
+      pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Expanded(
+          child: str(p['note']).isEmpty ? pw.SizedBox() : _box([_t('ملاحظات', bold: true, size: 10, color: _accent), pw.SizedBox(height: 3), _t(str(p['note']))]),
+        ),
+        pw.SizedBox(width: 12),
+        pw.SizedBox(
+          width: 250,
+          child: pw.Column(children: [
+            _box([_kv('إجمالي الشراء', moneyC(total, cur), bold: true, size: 15, color: _accent)], outline: true),
+            pw.SizedBox(height: 8),
+            _box([
+              _kv('رصيد حسابه قبل الشراء', _bal(toBal(before), balCur), color: _balColor(toBal(before))),
+              _kv('رصيد حسابه بعد الشراء', _bal(toBal(after), balCur), bold: true, size: 12.5, color: _balColor(toBal(after))),
+            ]),
+          ]),
+        ),
+      ]),
+    ];
+  }
+
+  static Future<Uint8List> purchase(int id, {double? sypRate}) async {
+    final shop = await DB.settings();
+    _style(shop);
+    final doc = pw.Document(theme: await _theme(shop['pdf_font'] ?? 'amiri'));
+    final w = await _purchaseWidgets(id, shop, sypRate);
+    doc.addPage(_page((_) => w));
     return doc.save();
   }
 
@@ -344,7 +485,7 @@ class PdfService {
     double cv(Object? v) => syp ? rnd(conv(dbl(v), acct, 'SYP', r), 'SYP') : dbl(v);
     String amount(Object? v) => money(cv(v));
     String balance(Object? v) => _bal(cv(v), syp ? 'SYP' : acct);
-    final invIds = [for (final x in st) if (x['type'] == 'invoice') toI(x['ref'])];
+    final attach = [for (final x in st) if (x['type'] == 'invoice' || x['type'] == 'purchase') (x['type'] as String, toI(x['ref']))];
     final sumInv = st.fold<double>(0, (s0, x) => s0 + cv(x['debit']));
     final sumPay = st.fold<double>(0, (s0, x) => s0 + cv(x['credit']));
     final curr = syp ? 'SYP' : acct;
@@ -374,7 +515,7 @@ class PdfService {
           ),
         ]),
         pw.SizedBox(height: 12),
-        _row(['التاريخ', 'البيان', 'فواتير', 'دفعات', 'الرصيد'], flex, head: true),
+        _row(['التاريخ', 'البيان', 'عليه', 'له', 'الرصيد'], flex, head: true),
         for (final row in st)
           _row([
             row['date'] == '' ? '' : fmtDate(row['date']),
@@ -383,14 +524,14 @@ class PdfService {
             dbl(row['credit']) == 0 ? '' : amount(row['credit']),
             balance(row['balance'])
           ], flex, nameCol: 1, zebra: (++k).isEven),
-        if (invIds.isNotEmpty) ...[
+        if (attach.isNotEmpty) ...[
           pw.SizedBox(height: 10),
-          _t('تتبع هذه الصفحة ${invIds.length} فاتورة بالتفصيل (كل فاتورة في صفحة مستقلة).', size: 9, color: PdfColors.grey700),
+          _t('تتبع هذه الصفحة ${attach.length} فاتورة بالتفصيل (كل فاتورة في صفحة مستقلة).', size: 9, color: PdfColors.grey700),
         ],
       ],
     ));
-    for (final id in invIds) {
-      final w = await _invoiceWidgets(id, shop, sypRate);
+    for (final a in attach) {
+      final w = a.$1 == 'invoice' ? await _invoiceWidgets(a.$2, shop, sypRate) : await _purchaseWidgets(a.$2, shop, sypRate);
       doc.addPage(_page((_) => w));
     }
     return doc.save();

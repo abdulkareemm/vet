@@ -8,7 +8,7 @@ import 'util.dart';
 
 /// نسخ احتياطي بصيغة JSON (لا يعتمد على نسخ ملف قاعدة البيانات نفسه، فهو أكثر أماناً)
 class Backup {
-  static const tables = ['products', 'customers', 'invoices', 'invoice_items', 'payments', 'settings'];
+  static const tables = ['products', 'customers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'settings'];
 
   static Future<Uint8List> create() async {
     final d = await DB.db;
@@ -75,7 +75,7 @@ class Backup {
         final cols = (await tx.rawQuery('PRAGMA table_info($t)')).map((e) => str(e['name'])).toSet();
         for (final row in tablesData[t]!) {
           final m = <String, Object?>{for (final e in row.entries) if (cols.contains(e.key)) e.key: e.value};
-          if ((t == 'invoices' || t == 'payments') && !row.containsKey('sent_at')) m['sent_at'] = row['date'];
+          if ((t == 'invoices' || t == 'payments' || t == 'purchases') && !row.containsKey('sent_at')) m['sent_at'] = row['date'];
           if (t == 'customers' && negateOpening && m['opening_balance'] != null) {
             m['opening_balance'] = -dbl(m['opening_balance']);
           }

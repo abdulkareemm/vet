@@ -6,6 +6,7 @@ import 'accountant.dart';
 import 'customers.dart';
 import 'invoices.dart';
 import 'items.dart';
+import 'purchases.dart';
 import 'reports.dart';
 
 class Dashboard extends StatefulWidget {
@@ -35,6 +36,7 @@ class _S extends State<Dashboard> {
     final set = await DB.settings();
     final ui = await DB.unsentInvoices();
     final up = await DB.unsentPayments();
+    final upu = await DB.unsentPurchases();
     if (!mounted) return;
     setState(() {
       st = s;
@@ -42,7 +44,7 @@ class _S extends State<Dashboard> {
       rate = r;
       rateDate = set['rate_date'] ?? '';
       shop = set['shop_name'] ?? '';
-      unsent = ui.length + up.length;
+      unsent = ui.length + up.length + upu.length;
       accHour = int.tryParse(set['acc_hour'] ?? '') ?? 20;
     });
   }
@@ -147,8 +149,11 @@ class _S extends State<Dashboard> {
           ]),
           const SizedBox(height: 6),
           Row(children: [
-            action('فاتورة جديدة', Icons.receipt_long, () => go(const NewInvoice())),
+            action('فاتورة بيع', Icons.receipt_long, () => go(const NewInvoice())),
+            action('شراء بضاعة', Icons.local_shipping_outlined, () => go(const PurchasesScreen())),
             action('زبون جديد', Icons.person_add_alt_1, () => go(const CustomerForm())),
+          ]),
+          Row(children: [
             action('مادة جديدة', Icons.add_box_outlined, () => go(const ProductForm())),
             action('التقارير', Icons.bar_chart_rounded, () => go(const ReportsScreen())),
             action('للمحاسب', Icons.send_to_mobile, () => go(const AccountantScreen())),

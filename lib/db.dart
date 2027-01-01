@@ -1,10 +1,19 @@
+import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
 import 'util.dart';
 
+class InvDiff {
+  final List<String> lines;
+  final Map<String, String> flags; // 'معرّف|وحدة' ← جديد / معدّل
+  final String? editedAt;
+  InvDiff(this.lines, this.flags, this.editedAt);
+  bool get changed => lines.isNotEmpty;
+}
+
 class ReportData {
-  double sales = 0, payments = 0;
+  double sales = 0, payments = 0, purchases = 0;
   int invoices = 0;
   List<(String, double)> topQty = [], topValue = [], buyers = [], payers = [], debtors = [], monthly = [];
 }
@@ -17,21 +26,21 @@ class DB {
   static Future<Database> _open() async {
     return openDatabase(
       await path,
-      version: 5,
+      version: 7,
       onCreate: (d, v) async {
         await d.execute('''CREATE TABLE products(
           id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT,
           unit_price REAL NOT NULL DEFAULT 0, carton_price REAL NOT NULL DEFAULT 0,
           items_per_carton INTEGER NOT NULL DEFAULT 1, stock_pieces INTEGER NOT NULL DEFAULT 0,
           min_stock INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD',
-          pack_unit TEXT NOT NULL DEFAULT 'كرتونة')''');
+          pack_unit TEXT NOT NULL DEFAULT 'كرتونة', cost_price REAL NOT NULL DEFAULT 0)''');
         await d.execute('''CREATE TABLE customers(
           id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, address TEXT,
           opening_balance REAL NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD')''');
         await d.execute('''CREATE TABLE invoices(
           id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, customer_id INTEGER NOT NULL,
           date TEXT NOT NULL, total REAL NOT NULL, note TEXT,
-          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1, edited_at TEXT, sent_at TEXT)''');
+          currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1, edited_at TEXT, sent_at TEXT, sent_snapshot TEXT)''');
         await d.execute('''CREATE TABLE invoice_items(
           id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER,
           product_name TEXT, input_unit TEXT, qty INTEGER, items_per_carton INTEGER,
@@ -41,6 +50,8 @@ class DB {
           id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, date TEXT NOT NULL,
           amount REAL NOT NULL, method TEXT, note TEXT,
           currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1, sent_at TEXT)''');
+        await _createPurchases(d);
+        await d.execute('ALTER TABLE purchases ADD COLUMN sent_at TEXT');
         await d.execute('CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)');
       },
       onUpgrade: (d, old, v) async {
@@ -59,13 +70,6 @@ class DB {
           // تغيير اتجاه الرصيد: السالب = عليه دين
           await d.execute('UPDATE customers SET opening_balance = -opening_balance');
         }
-        if (old < 5) {
-          // علامة "أُرسلت للمحاسب". السجلات الموجودة تُعتبر مُرسلة حتى لا تدخل في أول تقرير
-          await d.execute('ALTER TABLE invoices ADD COLUMN sent_at TEXT');
-          await d.execute('ALTER TABLE payments ADD COLUMN sent_at TEXT');
-          await d.execute('UPDATE invoices SET sent_at = date');
-          await d.execute('UPDATE payments SET sent_at = date');
-        }
         if (old < 4) {
           // سعر الإدخال بالدولار لكل بند (يُستنتج للفواتير القديمة من سعرها وسعر صرفها)
           await d.execute('ALTER TABLE invoice_items ADD COLUMN usd_price REAL');
@@ -74,8 +78,65 @@ class DB {
                         ELSE invoice_items.unit_price / i.rate END
             FROM invoices i WHERE i.id = invoice_items.invoice_id)''');
         }
+        if (old < 5) {
+          // علامة "أُرسلت للمحاسب". السجلات الموجودة تُعتبر مُرسلة حتى لا تدخل في أول تقرير
+          await d.execute('ALTER TABLE invoices ADD COLUMN sent_at TEXT');
+          await d.execute('ALTER TABLE payments ADD COLUMN sent_at TEXT');
+          await d.execute('UPDATE invoices SET sent_at = date');
+          await d.execute('UPDATE payments SET sent_at = date');
+        }
+        if (old < 6) {
+          // سعر التكلفة + جداول المشتريات + لقطة آخر نسخة أُرسلت للمحاسب (لإبراز التعديلات)
+          await d.execute('ALTER TABLE products ADD COLUMN cost_price REAL NOT NULL DEFAULT 0');
+          await d.execute('ALTER TABLE invoices ADD COLUMN sent_snapshot TEXT');
+          await _createPurchases(d);
+          for (final r in await d.query('invoices', columns: ['id'], where: 'sent_at IS NOT NULL')) {
+            await d.update('invoices', {'sent_snapshot': await _snapshot(d, toI(r['id']))}, where: 'id=?', whereArgs: [r['id']]);
+          }
+        }
+        if (old < 7) {
+          // فواتير الشراء الموجودة تُعتبر مُرسلة حتى لا تدخل في أول تقرير
+          await d.execute('ALTER TABLE purchases ADD COLUMN sent_at TEXT');
+          await d.execute('UPDATE purchases SET sent_at = date');
+        }
       },
     );
+  }
+
+  static Future<void> _createPurchases(DatabaseExecutor d) async {
+    await d.execute('''CREATE TABLE IF NOT EXISTS purchases(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, party_id INTEGER NOT NULL,
+      date TEXT NOT NULL, total REAL NOT NULL, note TEXT,
+      currency TEXT NOT NULL DEFAULT 'USD', rate REAL NOT NULL DEFAULT 1)''');
+    await d.execute('''CREATE TABLE IF NOT EXISTS purchase_items(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, purchase_id INTEGER NOT NULL, product_id INTEGER,
+      product_name TEXT, input_unit TEXT, qty INTEGER, items_per_carton INTEGER,
+      total_pieces INTEGER, unit_cost REAL, line_total REAL,
+      pack_unit TEXT NOT NULL DEFAULT 'كرتونة')''');
+  }
+
+  /// لقطة JSON لحالة الفاتورة (تُحفظ وقت الإرسال للمحاسب لنعرف لاحقاً ما الذي تغيّر)
+  static Future<String> _snapshot(DatabaseExecutor d, int id) async {
+    final inv = (await d.query('invoices', where: 'id=?', whereArgs: [id])).first;
+    final items = await d.query('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
+    final c = await d.query('customers', columns: ['name'], where: 'id=?', whereArgs: [inv['customer_id']]);
+    return jsonEncode({
+      'total': inv['total'],
+      'currency': inv['currency'],
+      'note': inv['note'] ?? '',
+      'customer_name': c.isEmpty ? '' : c.first['name'],
+      'items': [
+        for (final it in items)
+          {
+            'product_id': it['product_id'],
+            'product_name': it['product_name'],
+            'input_unit': it['input_unit'],
+            'qty': it['qty'],
+            'unit_price': it['unit_price'],
+            'pack_unit': it['pack_unit'],
+          }
+      ],
+    });
   }
 
   static Future<void> close() async {
@@ -171,6 +232,7 @@ class DB {
     final cs = await d.query('customers', where: 'name LIKE ? OR phone LIKE ?', whereArgs: ['%$q%', '%$q%'], orderBy: 'name');
     final inv = await d.rawQuery('SELECT customer_id, total, currency, rate FROM invoices');
     final pay = await d.rawQuery('SELECT customer_id, amount, currency, rate FROM payments');
+    final pur = await d.rawQuery('SELECT party_id, total, currency, rate FROM purchases');
     final bal = {for (final c in cs) toI(c['id']): dbl(c['opening_balance'])};
     final cur = {for (final c in cs) toI(c['id']): str(c['currency'])};
     for (final i in inv) {
@@ -183,6 +245,12 @@ class DB {
       if (!bal.containsKey(id)) continue;
       bal[id] = bal[id]! + conv(dbl(x['amount']), str(x['currency']), cur[id]!, dbl(x['rate']));
     }
+    // فاتورة شراء من هذا الشخص: تُضاف لحسابه (تُخصم من دينه علينا أو تصير دَيناً له)
+    for (final x in pur) {
+      final id = toI(x['party_id']);
+      if (!bal.containsKey(id)) continue;
+      bal[id] = bal[id]! + conv(dbl(x['total']), str(x['currency']), cur[id]!, dbl(x['rate']));
+    }
     return [for (final c in cs) {...c, 'balance': bal[toI(c['id'])]}];
   }
 
@@ -194,8 +262,8 @@ class DB {
   static Future<bool> deleteCustomer(int id) async {
     final d = await db;
     final n = Sqflite.firstIntValue(await d.rawQuery(
-            'SELECT (SELECT COUNT(*) FROM invoices WHERE customer_id=?) + (SELECT COUNT(*) FROM payments WHERE customer_id=?)',
-            [id, id])) ??
+            'SELECT (SELECT COUNT(*) FROM invoices WHERE customer_id=?) + (SELECT COUNT(*) FROM payments WHERE customer_id=?) + (SELECT COUNT(*) FROM purchases WHERE party_id=?)',
+            [id, id, id])) ??
         0;
     if (n > 0) return false;
     await d.delete('customers', where: 'id=?', whereArgs: [id]);
@@ -223,6 +291,7 @@ class DB {
     final acct = str(c['currency']);
     final inv = await d.query('invoices', where: 'customer_id=?', whereArgs: [cid]);
     final pay = await d.query('payments', where: 'customer_id=?', whereArgs: [cid]);
+    final pur = await d.query('purchases', where: 'party_id=?', whereArgs: [cid]);
     String orig(Row_ r, double amt) {
       final cu = str(r['currency']);
       return cu == acct ? '' : '${moneyC(amt, cu)} (1\$ = ${money(r['rate'])} ل.س)';
@@ -239,6 +308,18 @@ class DB {
         'credit': 0.0,
         'orig': orig(i, t),
         'ref': i['id']
+      });
+    }
+    for (final x in pur) {
+      final t = dbl(x['total']);
+      rows.add({
+        'date': x['date'],
+        'type': 'purchase',
+        'desc': 'فاتورة شراء منه رقم ${invNo(x['number'])}',
+        'debit': 0.0,
+        'credit': conv(t, str(x['currency']), acct, dbl(x['rate'])),
+        'orig': orig(x, t),
+        'ref': x['id']
       });
     }
     for (final x in pay) {
@@ -378,11 +459,123 @@ class DB {
   static Future<List<Row_>> unsentPayments() async => (await db).rawQuery(
       'SELECT p.*, c.name AS customer_name FROM payments p JOIN customers c ON c.id=p.customer_id WHERE p.sent_at IS NULL ORDER BY p.date');
 
-  static Future<void> markSent(List<int> inv, List<int> pay) async {
+  static Future<List<Row_>> unsentPurchases() async => (await db).rawQuery(
+      'SELECT p.*, c.name AS party_name FROM purchases p JOIN customers c ON c.id=p.party_id WHERE p.sent_at IS NULL ORDER BY p.number');
+
+  static Future<void> markSent(List<int> inv, List<int> pay, [List<int> pur = const []]) async {
     final d = await db;
     final now = DateTime.now().toIso8601String();
-    if (inv.isNotEmpty) await d.rawUpdate('UPDATE invoices SET sent_at=? WHERE id IN (${inv.join(',')})', [now]);
+    for (final id in inv) {
+      await d.update('invoices', {'sent_at': now, 'sent_snapshot': await _snapshot(d, id)}, where: 'id=?', whereArgs: [id]);
+    }
     if (pay.isNotEmpty) await d.rawUpdate('UPDATE payments SET sent_at=? WHERE id IN (${pay.join(',')})', [now]);
+    if (pur.isNotEmpty) await d.rawUpdate('UPDATE purchases SET sent_at=? WHERE id IN (${pur.join(',')})', [now]);
+  }
+
+  /// ما الذي تغيّر في الفاتورة منذ آخر مرة أُرسلت فيها للمحاسب (null = لم تُرسل سابقاً)
+  static Future<InvDiff?> diffFor(int id) async {
+    final d = await db;
+    final r = await d.query('invoices', where: 'id=?', whereArgs: [id]);
+    if (r.isEmpty || r.first['sent_snapshot'] == null) return null;
+    final inv = r.first;
+    final snap = jsonDecode(str(inv['sent_snapshot'])) as Map<String, dynamic>;
+    final items = await d.query('invoice_items', where: 'invoice_id=?', whereArgs: [id]);
+    final c = await d.query('customers', columns: ['name'], where: 'id=?', whereArgs: [inv['customer_id']]);
+    final cname = c.isEmpty ? '' : str(c.first['name']);
+    String key(Map m) => '${m['product_id']}|${m['input_unit']}';
+    String q(Map m) => '${m['qty']} ${m['input_unit'] == 'carton' ? (str(m['pack_unit']).isEmpty ? 'كرتونة' : str(m['pack_unit'])) : 'قطعة'}';
+    final oldI = {for (final e in (snap['items'] as List)) key(e as Map): e};
+    final newI = {for (final e in items) key(e): e};
+    final lines = <String>[];
+    final flags = <String, String>{};
+    final cur = str(inv['currency']);
+    if (str(snap['customer_name']) != cname) lines.add('تغيّر الزبون من ${snap['customer_name']} إلى $cname');
+    for (final e in newI.entries) {
+      final o = oldI[e.key];
+      final n = e.value;
+      if (o == null) {
+        lines.add('أُضيف: ${n['product_name']} (${q(n)})');
+        flags[e.key] = 'جديد';
+        continue;
+      }
+      if (toI(o['qty']) != toI(n['qty'])) {
+        lines.add('تغيّرت كمية ${n['product_name']} من ${o['qty']} إلى ${n['qty']}');
+        flags[e.key] = 'معدّل';
+      }
+      if ((dbl(o['unit_price']) - dbl(n['unit_price'])).abs() > 0.0001) {
+        lines.add('تغيّر سعر ${n['product_name']} من ${money(o['unit_price'])} إلى ${money(n['unit_price'])}');
+        flags[e.key] = 'معدّل';
+      }
+    }
+    for (final e in oldI.entries) {
+      if (!newI.containsKey(e.key)) lines.add('حُذف: ${e.value['product_name']} (${q(e.value as Map)})');
+    }
+    if ((dbl(snap['total']) - dbl(inv['total'])).abs() > 0.0001) {
+      lines.add('الإجمالي: ${moneyC(snap['total'], snap['currency'])} ← ${moneyC(inv['total'], cur)}');
+    }
+    if (str(snap['note']) != str(inv['note'])) lines.add('تغيّرت الملاحظات');
+    return InvDiff(lines, flags, inv['edited_at'] == null ? null : str(inv['edited_at']));
+  }
+
+  // ---------- المشتريات (فواتير شراء من الموردين) ----------
+  static Future<List<Row_>> purchases({String q = ''}) async => (await db).rawQuery(
+      'SELECT p.*, c.name AS party_name FROM purchases p JOIN customers c ON c.id=p.party_id '
+      'WHERE c.name LIKE ? OR CAST(p.number AS TEXT) LIKE ? ORDER BY p.id DESC',
+      ['%$q%', '%$q%']);
+
+  static Future<Map<String, Object?>> purchaseFull(int id) async {
+    final d = await db;
+    final p = (await d.query('purchases', where: 'id=?', whereArgs: [id])).first;
+    final party = (await d.query('customers', where: 'id=?', whereArgs: [p['party_id']])).first;
+    final items = await d.query('purchase_items', where: 'purchase_id=?', whereArgs: [id], orderBy: 'id');
+    return {'purchase': p, 'party': party, 'items': items};
+  }
+
+  /// يحفظ فاتورة الشراء، يزيد المخزون، ويحدّث سعر التكلفة للمادة
+  static Future<int> savePurchase(int partyId, String note, double rate, List<Row_> items) async {
+    final d = await db;
+    return d.transaction((t) async {
+      final next = (Sqflite.firstIntValue(await t.rawQuery('SELECT MAX(number) FROM purchases')) ?? 0) + 1;
+      final total = items.fold<double>(0, (s, e) => s + dbl(e['line_total']));
+      final id = await t.insert('purchases', {
+        'number': next,
+        'party_id': partyId,
+        'date': DateTime.now().toIso8601String(),
+        'total': total,
+        'note': note,
+        'currency': 'USD',
+        'rate': rate,
+      });
+      for (final it in items) {
+        await t.insert('purchase_items', {
+          'purchase_id': id,
+          'product_id': it['product_id'],
+          'product_name': it['product_name'],
+          'input_unit': it['input_unit'],
+          'qty': it['qty'],
+          'items_per_carton': it['items_per_carton'],
+          'total_pieces': it['total_pieces'],
+          'unit_cost': it['unit_cost'],
+          'line_total': it['line_total'],
+          'pack_unit': it['pack_unit'] ?? 'كرتونة',
+        });
+        final per = it['input_unit'] == 'carton' ? dbl(it['unit_cost']) / (toI(it['items_per_carton']) < 1 ? 1 : toI(it['items_per_carton'])) : dbl(it['unit_cost']);
+        await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces + ?, cost_price = ? WHERE id=?',
+            [toI(it['total_pieces']), per, it['product_id']]);
+      }
+      return id;
+    });
+  }
+
+  static Future<void> deletePurchase(int id) async {
+    final d = await db;
+    await d.transaction((t) async {
+      for (final it in await t.query('purchase_items', where: 'purchase_id=?', whereArgs: [id])) {
+        await t.rawUpdate('UPDATE products SET stock_pieces = stock_pieces - ? WHERE id=?', [toI(it['total_pieces']), it['product_id']]);
+      }
+      await t.delete('purchase_items', where: 'purchase_id=?', whereArgs: [id]);
+      await t.delete('purchases', where: 'id=?', whereArgs: [id]);
+    });
   }
 
   // ---------- التقارير (كل المبالغ بالدولار) ----------
@@ -408,6 +601,10 @@ class DB {
     }
     r.invoices = inv.length;
     r.buyers = top(buyers);
+    final pu = await d.rawQuery('SELECT total, currency, rate FROM purchases ${f == null ? '' : 'WHERE date >= ?'}', a);
+    for (final x in pu) {
+      r.purchases += usd(x['total'], x['currency'], x['rate']);
+    }
 
     final its = await d.rawQuery('SELECT it.product_name AS pname, it.total_pieces AS pcs, it.line_total AS lt, i.currency, i.rate FROM invoice_items it JOIN invoices i ON i.id=it.invoice_id ${f == null ? '' : 'WHERE i.date >= ?'}', a);
     final qty = <String, double>{}, val = <String, double>{};
